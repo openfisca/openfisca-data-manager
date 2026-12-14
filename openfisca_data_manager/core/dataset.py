@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-import codecs
 import collections
 import configparser
+import contextlib
 import json
 import logging
+import os
+import tempfile
 from pathlib import Path
 from typing import List, Optional, Union
 
@@ -209,12 +211,29 @@ def _load_collection_metadata(metadata_path: Path) -> dict:
 
 
 def _dump_collection_metadata(metadata_path: Path, metadata: dict) -> None:
+    """Write collection metadata (JSON or YAML) safely.
+
+    Serialize BEFORE touching the target, tolerating ``pathlib.Path`` values
+    (e.g. ``parquet_file`` set by ``set_table_in_survey``), then write
+    ATOMICALLY (same-directory temp file + ``Path.replace``). Writing into the
+    open target used to leave a truncated file when serialization failed
+    mid-way, breaking every subsequent load of the collection.
+    """
     metadata_path.parent.mkdir(parents=True, exist_ok=True)
     if metadata_path.suffix in {".yaml", ".yml"}:
-        metadata_path.write_text(yaml.safe_dump(_to_plain_dict(metadata), sort_keys=False, allow_unicode=True))
-        return
-    with codecs.open(str(metadata_path), "w", encoding="utf-8") as metadata_file:
-        json.dump(metadata, metadata_file, ensure_ascii=False, indent=2)
+        payload = yaml.safe_dump(_to_plain_dict(metadata), sort_keys=False, allow_unicode=True)
+    else:
+        payload = json.dumps(metadata, ensure_ascii=False, indent=2, default=str)
+    fd, tmp_name = tempfile.mkstemp(dir=metadata_path.parent, suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as metadata_file:
+            metadata_file.write(payload)
+        tmp_path.replace(metadata_path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+        raise
 
 
 def _to_plain_dict(value):
@@ -222,6 +241,8 @@ def _to_plain_dict(value):
         return {key: _to_plain_dict(item) for key, item in value.items()}
     if isinstance(value, dict):
         return {key: _to_plain_dict(item) for key, item in value.items()}
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [_to_plain_dict(item) for item in value]
+    if isinstance(value, Path):
+        return str(value)
     return value

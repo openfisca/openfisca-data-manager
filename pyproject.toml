@@ -26,7 +26,7 @@ dependencies = [
     'numpy >=1.26.0, <=3.0; python_version <= "3.12"',
     'numpy >=2.1.0, <=3.0; python_version >= "3.13"',
     'pandas >=2.0.3, < 3.0',
-    'pyarrow >=13.0.0, < 19.0.0',
+    'pyarrow >=13.0.0, < 26.0.0',
     'pyxdg >=0.28, < 0.29',
     'PyYAML >=6.0, < 7.0',
     'tables >=3.8.0, < 4.0',
@@ -47,7 +47,7 @@ migrate-survey-manager-config = "openfisca_data_manager.scripts.migrate_config:m
 
 [project.optional-dependencies]
 dev = [
-    'openfisca-core >=44.6.0',
+    'openfisca-core >=44.6.0, < 47.0.0',
     'pytest',
     'pytest-cov',
     'pytest-order',
