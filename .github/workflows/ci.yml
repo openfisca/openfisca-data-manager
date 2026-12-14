@@ -39,3 +39,20 @@ jobs:
 
       - name: Build package
         run: uv build
+
+  deploy:
+    # Publish to PyPI on push to main; files already on PyPI are skipped, so only a version bump publishes.
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Build package
+        run: uv build
+
+      - name: Publish to PyPI
+        run: uv publish --check-url https://pypi.org/simple/ --token "${{ secrets.PYPI_TOKEN }}"
