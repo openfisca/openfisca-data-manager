@@ -1,5 +1,10 @@
 # Changelog
 
+## 7.1.0
+
+* Require Python >= 3.11 (was >= 3.9); test on 3.11, 3.12 and 3.13. Drops the numpy < 2.0 pin that only
+  applied below 3.11. The public-policy-labs projects that use this package all run on 3.11 or later.
+
 ## 7.0.0 (unreleased)
 
 First release of OpenFisca-Data-Manager, split from OpenFisca-Survey-Manager 6.7.1
