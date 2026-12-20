@@ -1,6 +1,6 @@
 [project]
 name = "OpenFisca-Data-Manager"
-version = "7.0.0"
+version = "7.1.0"
 description = "Survey and administrative data management tools for OpenFisca"
 readme = "README.md"
 keywords = ["microsimulation", "survey", "data", "openfisca"]
@@ -12,17 +12,15 @@ classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Operating System :: POSIX",
     "Programming Language :: Python",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Information Analysis",
 ]
-requires-python = ">= 3.9"
+requires-python = ">= 3.11"
 dependencies = [
     'chardet >=5.1.0, < 6.0',
     'configparser >=5.3.0, < 8.0',
-    'numpy >=1.24.2, <2.0; python_version < "3.11"',
     'numpy >=1.26.0, <=3.0; python_version <= "3.12"',
     'numpy >=2.1.0, <=3.0; python_version >= "3.13"',
     'pandas >=2.0.3, < 3.0',
