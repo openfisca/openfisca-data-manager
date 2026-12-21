@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 7.4.0
 
 * Stata: categorical columns whose categories mix value labels (str) and unlabelled codes (int/float) are made
   writable to parquet: the unlabelled codes become their code as text (`28` -> `"28"`, a clash with an existing
