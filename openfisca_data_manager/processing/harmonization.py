@@ -7,6 +7,8 @@ import re
 
 import pandas as pd
 
+from openfisca_data_manager.processing.column_names import lowercase_columns_resolving_case_collisions
+
 log = logging.getLogger(__name__)
 
 # Column names matching this pattern (e.g. ident01, ident2019) are renamed to "ident"
@@ -18,14 +20,16 @@ def harmonize_data_frame_columns(
     *,
     lowercase: bool = False,
     rename_ident: bool = True,
+    context: str = "",
 ) -> None:
     """Harmonize column names in place.
 
-    - If lowercase: rename all columns to lowercase.
+    - If lowercase: rename all columns to lowercase, resolving case-only collisions
+      (see `processing.column_names.lowercase_columns_resolving_case_collisions`).
     - If rename_ident: rename the first column matching ident pattern (e.g. ident01, ident2019) to "ident".
     """
     if lowercase:
-        data_frame.rename(columns={col: col.lower() for col in data_frame.columns}, inplace=True)
+        lowercase_columns_resolving_case_collisions(data_frame, context=context)
 
     if rename_ident:
         for column_name in data_frame.columns:

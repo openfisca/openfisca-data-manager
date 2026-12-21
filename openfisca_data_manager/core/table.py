@@ -21,6 +21,7 @@ from openfisca_data_manager.exceptions import SurveyIOError
 from openfisca_data_manager.io.readers import read_sas
 from openfisca_data_manager.io.writers import write_table_to_hdf5, write_table_to_parquet
 from openfisca_data_manager.processing.cleaning import clean_data_frame
+from openfisca_data_manager.processing.mojibake import REPORT_SUFFIX, repair_c1_mojibake
 
 try:
     from openfisca_data_manager.io.readers import read_spss
@@ -157,7 +158,7 @@ class Table:
         data_frame = self.read_source(data_file, **kwargs)
         try:
             if clean:
-                clean_data_frame(data_frame)
+                clean_data_frame(data_frame, context=self.name)
             self._save(data_frame=data_frame, store_format=self.survey.store_format)
             log.info(f"File {data_file} has been processed in {datetime.datetime.now() - start_table_time}")
         except Exception as e:
@@ -315,6 +316,16 @@ class Table:
         return data_frame
 
     def read_source(self, data_file: str, **kwargs: Any) -> pandas.DataFrame:
+        data_frame = self._read_source_raw(data_file, **kwargs)
+        if self.source_format in ("stata", "spss", "sas"):
+            # Per-table encoding report next to the table's parquet file (rewritten, or removed, at each build;
+            # *.csv is not picked up by the *.parquet readers). HDF5 stores: log only.
+            parquet_dir = self.survey.parquet_file_path if self.survey.store_format == "parquet" else None
+            report_path = Path(parquet_dir) / f"{self.name}{REPORT_SUFFIX}" if parquet_dir else None
+            data_frame = repair_c1_mojibake(data_frame, context=self.name, report_path=report_path)
+        return data_frame
+
+    def _read_source_raw(self, data_file: str, **kwargs: Any) -> pandas.DataFrame:
         source_format = self.source_format
         store_file_path = (
             self.survey.hdf5_file_path if self.survey.store_format == "hdf5" else self.survey.parquet_file_path
@@ -341,6 +352,27 @@ class Table:
                     kwargs.pop("encoding")
                 try:
                     data_frame = reader(data_file, **kwargs)
+                except UnicodeDecodeError as e:
+                    # Non-UTF-8 metadata (variable/value labels): pandas.read_stata cannot decode them;
+                    # fall back to pyreadstat, which itself retries with latin1 (see
+                    # _read_stata_with_pyreadstat).
+                    try:
+                        import pyreadstat  # noqa: F401
+                    except ImportError:
+                        raise e from None
+                    log.warning(
+                        "pandas.read_stata failed to decode metadata in %s (%s); falling back to pyreadstat "
+                        "with a latin1 encoding retry",
+                        data_file,
+                        e,
+                    )
+                    try:
+                        data_frame = self._read_stata_with_pyreadstat(data_file, categorical_strategy, kwargs)
+                    except Exception as e2:
+                        raise e2 from e
+                    data_frame = self._homogenize_categorical_categories(data_frame)
+                    gc.collect()
+                    return data_frame
                 except ValueError as e:
                     if "not unique" not in str(e) and "Categorical categories must be unique" not in str(e):
                         try:

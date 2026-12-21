@@ -289,7 +289,7 @@ Contains the following tables : \n"""
             df, _ = self._get_values_from_hdf5(table or "", ignorecase=ignorecase)
         else:
             df = self._get_values_from_parquet(table, variables, filter_by, batch_size, batch_index)
-        harmonize_data_frame_columns(df, lowercase=lowercase, rename_ident=rename_ident)
+        harmonize_data_frame_columns(df, lowercase=lowercase, rename_ident=rename_ident, context=self.name)
         if variables is None:
             return df
         diff = set(variables) - set(df.columns)
