@@ -1,5 +1,16 @@
 # Changelog
 
+## 7.2.0
+
+* Column lineage (`openfisca_data_manager.lineage`), ported from `socle.lignage` (socle-socio-fiscal), column part:
+  `Column` (with `phase`, `nature`, `options`, `overrides` added), `Lineage` (checks: duplicates, vocabularies,
+  orphans, script traces, targets; `compare` with the oracle per status), versioned JSON file (`format`
+  `openfisca-lineage`, version 2) and `read_lineage`, which also reads version 1 (the JSON of `socle.lignage`, French
+  keys, with the phase/nature header that ceq-tunisie writes in the note). `build_graph` resolves the references of
+  `inputs` across segments (source → files → tables in memory): `upstream`, `downstream`, `sources_of`, and the
+  unresolved references, undeclared sources and columns without source. No model needed; the join with a model is
+  done by openfisca-policy. See `docs/lineage.md`.
+
 ## 7.1.0
 
 * Require Python >= 3.11 (was >= 3.9); test on 3.11, 3.12 and 3.13. Drops the numpy < 2.0 pin that only
