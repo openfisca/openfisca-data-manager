@@ -1,5 +1,15 @@
 # Changelog
 
+## 7.3.0
+
+* Recovery of an existing Stata preparation (`openfisca_data_manager.lineage.stata`): `trace_do_files` reads do-files
+  symbolically, without running Stata, and returns the column lineage of the saved files (status `unverified`, note
+  `traced (R2)`, inputs closed up to the sources, row filters in `condition`) with the lines it could not follow
+  (`Untraced`: unknown commands, extended macro functions, unresolved macros, undecided program `if`). Commands that
+  only create columns through a `gen*()` option are approximated and reported. `Conversion`
+  (`openfisca_data_manager.lineage.conversion`) declares an existing conversion as a black box whose outputs serve
+  as the oracle (columns read from the output headers, no traced inputs). See `docs/lineage.md`.
+
 ## 7.2.0
 
 * Column lineage (`openfisca_data_manager.lineage`), ported from `socle.lignage` (socle-socio-fiscal), column part:

@@ -46,3 +46,41 @@ ones). A known file whose column is absent is reported as unresolved.
 Version 2: `{"format": "openfisca-lineage", "version": 2, "statuses", "phases", "natures", "sources", "columns"}`,
 fields at their default omitted. `read_lineage` also reads version 1, the JSON written by `socle.lignage`
 (`{"statuts", "colonnes"}`, French keys).
+
+## Existing conversion (recovery)
+
+`Conversion(name, command, sources, outputs)` declares an existing conversion (do-files, script) without running it:
+`Conversion.lineage()` reads the output headers and returns a segment whose columns have no traced inputs (note
+`not traced (R1)`); its outputs are the oracle of a port (`Lineage.compare`).
+
+## Tracing existing do-files (recovery)
+
+`trace_do_files(paths, macros=…, sources=…, outputs=…, source_columns=…)` reads Stata do-files without running
+Stata: a symbolic state maps each column in memory to the references it depends on; `use`, `merge`, `append`,
+`collapse`, `save`, `preserve`/`restore`, tempfiles and `do` move columns between files. The result is a `Lineage` of
+the saved files and the lines not traced (a finding, not an error):
+
+```python
+from openfisca_data_manager.lineage.stata import trace_do_files
+
+trace = trace_do_files(
+    "2.DoFiles/00_Master.do",
+    macros={"path": "/data/project", "Year": "2021"},          # overrides the global assignments
+    sources={"EBNCV2021_Individuals": "ENBCV.Individuals"},     # input file → reference prefix
+    outputs={"persons": "Persons_full.dta"},                    # logical file → saved file
+    source_columns={"ENBCV.Individuals": [...]},                # headers, to expand wildcards
+)
+trace.lineage.file("persons")["total"].inputs   # ("ENBCV.Individuals:pension", "ENBCV.Individuals:wage")
+trace.untraced                                   # Untraced(file, line, command, reason, columns)
+```
+
+Traced subset: `gen`, `replace`, `egen`, `clonevar`, `rename`, `drop`/`keep` (a row filter goes to `condition`),
+`recode`, `destring`/`tostring`, `decode`/`encode`, `mvencode`, `collapse`, World Bank `groupfunction … norestore`,
+`import excel|delimited`, `local`/`global`, `foreach`/`forvalues`, `tempfile`, program `if`/`else` (decided when the
+condition compares literals after macro expansion, otherwise every branch is traced and the line reported), `by`/
+`bysort`, `quietly`/`capture`/`noisily`. Commands without effect on columns (`label`, `tab`, `putexcel`…) are
+skipped; other commands that create columns through a `gen*()` option are approximated (the new columns depend on
+the current columns the command names) and reported.
+
+Columns read from another saved file stay references to it (`persons:total`), so `build_graph` follows the chain
+file by file.
