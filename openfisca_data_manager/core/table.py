@@ -246,6 +246,74 @@ class Table:
             elif categorical_strategy != "skip":
                 log.warning("Unknown categorical_strategy %r, using 'skip'", categorical_strategy)
 
+    @staticmethod
+    def _read_stata_with_pyreadstat(
+        data_file: str,
+        categorical_strategy: Optional[str],
+        kwargs: dict[str, Any],
+    ) -> pandas.DataFrame:
+        """Read a Stata file with pyreadstat (fallback when pandas cannot parse the header/format).
+
+        Value labels are applied (as categoricals) unless ``convert_categoricals=False`` was requested or the
+        categorical strategy is ``codes`` / ``skip``. Retries with latin1 encoding if the default fails.
+        """
+        import pyreadstat
+
+        apply_value_formats = kwargs.get("convert_categoricals", True) and categorical_strategy not in (
+            "codes",
+            "skip",
+        )
+        read_kwargs: dict[str, Any] = {
+            "apply_value_formats": apply_value_formats,
+            "formats_as_category": True,
+        }
+        if kwargs.get("columns") is not None:
+            read_kwargs["usecols"] = list(kwargs["columns"])
+        try:
+            data_frame, _ = pyreadstat.read_dta(data_file, **read_kwargs)
+        except Exception as e:
+            log.warning("pyreadstat failed to read %s (%s), retrying with latin1 encoding", data_file, e)
+            data_frame, _ = pyreadstat.read_dta(data_file, encoding="latin1", **read_kwargs)
+        return data_frame
+
+    @staticmethod
+    def _homogenize_categorical_categories(data_frame: pandas.DataFrame) -> pandas.DataFrame:
+        """Make categorical columns with mixed-type categories writable (parquet).
+
+        When a Stata variable has value labels but some observed codes are not labelled, the reader yields a
+        categorical whose categories mix labels (str) and raw codes (int/float). pyarrow refuses to write it.
+        Non-string categories are then replaced by their code as text (``28`` -> ``"28"``, integral floats
+        without the ``.0``); values, order and missing values are preserved. Columns whose categories are
+        homogeneous (all str, or all numeric) are left unchanged.
+        """
+        for col in data_frame.columns:
+            series = data_frame[col]
+            if not isinstance(series.dtype, pandas.CategoricalDtype):
+                continue
+            categories = list(series.cat.categories)
+            n_str = sum(isinstance(c, str) for c in categories)
+            if n_str == 0 or n_str == len(categories):
+                continue
+            existing = {c for c in categories if isinstance(c, str)}
+            new_categories = []
+            for c in categories:
+                if isinstance(c, str):
+                    new_categories.append(c)
+                    continue
+                text = str(int(c)) if isinstance(c, float) and c.is_integer() else str(c)
+                if text in existing:
+                    text = f"{text} (code)"
+                existing.add(text)
+                new_categories.append(text)
+            unlabelled = [c for c in categories if not isinstance(c, str)]
+            log.info(
+                "Column %s: categories mix labels and unlabelled codes %s; codes converted to text",
+                col,
+                unlabelled[:10],
+            )
+            data_frame[col] = series.cat.rename_categories(new_categories)
+        return data_frame
+
     def read_source(self, data_file: str, **kwargs: Any) -> pandas.DataFrame:
         source_format = self.source_format
         store_file_path = (
@@ -275,7 +343,23 @@ class Table:
                     data_frame = reader(data_file, **kwargs)
                 except ValueError as e:
                     if "not unique" not in str(e) and "Categorical categories must be unique" not in str(e):
-                        raise
+                        try:
+                            import pyreadstat  # noqa: F401
+                        except ImportError:
+                            raise e from None
+                        log.warning(
+                            "pandas.read_stata failed on %s (%s: %s); falling back to pyreadstat",
+                            data_file,
+                            type(e).__name__,
+                            e,
+                        )
+                        try:
+                            data_frame = self._read_stata_with_pyreadstat(data_file, categorical_strategy, kwargs)
+                        except Exception as e2:
+                            raise e2 from e
+                        data_frame = self._homogenize_categorical_categories(data_frame)
+                        gc.collect()
+                        return data_frame
                     log.info(
                         "Non-unique value labels detected in %s, using strategy %r",
                         data_file,
@@ -284,6 +368,7 @@ class Table:
                     kwargs_no_cat = {**kwargs, "convert_categoricals": False}
                     data_frame = reader(data_file, **kwargs_no_cat)
                     self._apply_stata_categorical_strategy(data_frame, data_file, categorical_strategy)
+                data_frame = self._homogenize_categorical_categories(data_frame)
             else:
                 data_frame = reader(data_file, **kwargs)
         except Exception as e:

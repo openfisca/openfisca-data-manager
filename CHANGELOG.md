@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+* Stata: categorical columns whose categories mix value labels (str) and unlabelled codes (int/float) are made
+  writable to parquet: the unlabelled codes become their code as text (`28` -> `"28"`, a clash with an existing
+  label gets a ` (code)` suffix). Values, order and missing values are kept; homogeneous categoricals are unchanged.
+  Fixes `ArrowTypeError: Expected bytes, got a 'int' object` on EHCVM files.
+* Stata: when `pandas.read_stata` fails with a `ValueError` other than non-unique value labels (e.g. the header
+  time stamp of format-104 files), fall back to `pyreadstat.read_dta` if installed (`sas` extra), with a warning;
+  value labels are applied unless the strategy is `codes`/`skip`, latin1 is tried if the default encoding fails.
+  Without pyreadstat the original error is raised.
 ## 7.3.1
 
 * `trace_do_files`: macros computed from the data (`levelsof`, `= _N`, `= var[i]`, stored results `r(…)`, names built
