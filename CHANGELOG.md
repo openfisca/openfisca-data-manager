@@ -2,6 +2,21 @@
 
 ## 7.4.0
 
+* New `openfisca_data_manager.microdata` subpackage (console script `microdata`, extra `microdata`): ported
+  from `socle-microdonnees` (branch `benjello/microdonnees`), which drops the module per the decision of
+  2026-12-21 that microdata acquisition has no place in the generic socio-fiscal core. Subcommands: `discover`
+  (NADA catalog study identity/access/documents), `download` (reads an existing cookie file, never creates it),
+  `inventory`, `richness`, `verify`, `diagnose` (column-case collisions, non-UTF-8 metadata, C1 mojibake, reusing
+  the existing `processing/encodage_c1.py`, not duplicating it), `consolidate`, and the new `prepare-collection`
+  (creates `collection/` with lowercase `.dta` symlinks to the retained batch so `build-collection` does not pick
+  up documentation CSVs or uppercase `.DTA` files, and prints — without writing — the `raw_data.ini` section to
+  add). Reading the Firefox cookie store (the World Bank catalog session) is deliberately NOT in this package: it
+  lives in a standalone script, `wb-microdata-cookie`, kept outside every repository. Docs: `docs/microdata-surveys.md`.
+  Agent: `agents/collecteur-microdonnees.md` (with `agents/package.json`, `pi.subagents.agents: ["."]`, so that
+  a repository declaring `[agents] sources = ["…/openfisca-data-manager/agents"]` in its `socle.toml` loads it in pi). Verified on `~/data/mali/ehcvm/2021`
+  (read-only): `richness` and `diagnose` give results identical to `socle.microdonnees` (49 files, 1916
+  variables, 1819 labeled, 941 with categories, same single C1 diagnostic on `calorie_conversion_wa_2021.dta`).
+
 * Stata: lowercasing column names (`processing.cleaning.clean_data_frame`,
   `processing.harmonization.harmonize_data_frame_columns`) no longer silently produces duplicate
   column labels when two source columns only differ by case (observed on EHCVM Mali 2018,
