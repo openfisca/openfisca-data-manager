@@ -81,8 +81,9 @@ def normaliser(mot: str) -> str:
 
 
 def vocabulaire(valeurs) -> set[str]:
-    return {normaliser(m) for v in valeurs if isinstance(v, str) and not a_c1(v) for m in _MOT.findall(v)
-            if len(m) >= 3}
+    return {
+        normaliser(m) for v in valeurs if isinstance(v, str) and not a_c1(v) for m in _MOT.findall(v) if len(m) >= 3
+    }
 
 
 def _casse_jure(texte: str, i: int) -> bool:
@@ -99,7 +100,9 @@ def _casse_jure(texte: str, i: int) -> bool:
             debut -= 1
         while fin < len(texte) and texte[fin].isalpha():
             fin += 1
-        autres = [x for j, x in enumerate(texte[debut:fin], debut) if j != i and x.isalpha() and x.lower() != x.upper()]
+        autres = [
+            x for j, x in enumerate(texte[debut:fin], debut) if j != i and x.isalpha() and x.lower() != x.upper()
+        ]
         if len(autres) >= 2 and all(x.isupper() for x in autres):
             return True
     return False
@@ -154,19 +157,19 @@ def proches(brut: str, vocab_colonne: set[str]) -> list[str]:
 
 @dataclass
 class Decision:
-    page: str                                    # page retenue, ou INDECIDABLE
+    page: str  # page retenue, ou INDECIDABLE
     motif: str
-    notes: dict[str, int]                        # page -> note totale (pages valides)
-    remplacements: dict[tuple[str, str], str] = field(default_factory=dict)   # (colonne, brut) -> réparé
-    lignes: list[dict] = field(default_factory=list)                         # rapport, une ligne par valeur à C1
+    notes: dict[str, int]  # page -> note totale (pages valides)
+    remplacements: dict[tuple[str, str], str] = field(default_factory=dict)  # (colonne, brut) -> réparé
+    lignes: list[dict] = field(default_factory=list)  # rapport, une ligne par valeur à C1
 
 
 def decider(valeurs_par_colonne: dict[str, list[str]], table: str = "") -> Decision | None:
     """Décide la page de code d'un fichier. ``valeurs_par_colonne`` : valeurs distinctes de chaque colonne texte
     (ou catégories, libellés, modalités). ``None`` s'il n'y a aucun C1."""
     vocab_fichier = vocabulaire(v for vals in valeurs_par_colonne.values() for v in vals)
-    a_juger = []                                  # (colonne, brut, vocab_colonne)
-    indices = []                                  # valeurs sans C1 mais à octet >= 0xa0 : témoins
+    a_juger = []  # (colonne, brut, vocab_colonne)
+    indices = []  # valeurs sans C1 mais à octet >= 0xa0 : témoins
     for col, vals in valeurs_par_colonne.items():
         vals = [v for v in vals if isinstance(v, str)]
         vocab_col = vocabulaire(vals)
@@ -185,16 +188,19 @@ def decider(valeurs_par_colonne: dict[str, list[str]], table: str = "") -> Decis
         if any(x is None for x in d):
             continue
         decodages[page] = d
-        notes_valeurs[page] = [noter(v, x, vc, vocab_fichier) for (_, v, vc), x in zip(a_juger, d)]
+        notes_valeurs[page] = [noter(v, x, vc, vocab_fichier) for (_, v, vc), x in zip(a_juger, d, strict=False)]
     # témoins : valeurs sans C1 mais à octet >= 0x80 (un 'é' latin1 devient 'Ú' en cp850)
-    notes_temoins = {p: [noter(v, x, vc, vocab_fichier) if (x := redecoder(v, p)) is not None else -3
-                         for _, v, vc in indices] for p in decodages}
+    notes_temoins = {
+        p: [noter(v, x, vc, vocab_fichier) if (x := redecoder(v, p)) is not None else -3 for _, v, vc in indices]
+        for p in decodages
+    }
     # seules comptent les valeurs qu'au moins une page rend plausibles
     probantes = [k for k in range(len(a_juger)) if max((notes_valeurs[p][k] for p in decodages), default=0) > 0]
     temoins_probants = [k for k in range(len(indices)) if max(notes_temoins[p][k] for p in decodages) > 0]
     for page in decodages:
-        notes[page] = (sum(notes_valeurs[page][k] for k in probantes)
-                       + sum(notes_temoins[page][k] for k in temoins_probants))
+        notes[page] = sum(notes_valeurs[page][k] for k in probantes) + sum(
+            notes_temoins[page][k] for k in temoins_probants
+        )
     # pages équivalentes : mêmes décodages des valeurs à juger -> la première les représente
     representants: dict[tuple, str] = {}
     for page in decodages:
@@ -205,12 +211,17 @@ def decider(valeurs_par_colonne: dict[str, list[str]], table: str = "") -> Decis
     elif notes[classement[0]] <= 0:
         page, motif = INDECIDABLE, f"meilleure note {notes[classement[0]]} <= 0 ({classement[0]})"
     elif len(classement) > 1 and notes[classement[0]] - notes[classement[1]] < MARGE:
-        page, motif = INDECIDABLE, (f"écart {notes[classement[0]]} ({classement[0]}) - {notes[classement[1]]} "
-                                    f"({classement[1]}) < {MARGE}")
+        page, motif = (
+            INDECIDABLE,
+            (f"écart {notes[classement[0]]} ({classement[0]}) - {notes[classement[1]]} ({classement[1]}) < {MARGE}"),
+        )
     else:
         page = classement[0]
-        motif = f"note {notes[page]}" + (f", suivante {notes[classement[1]]} ({classement[1]})"
-                                         if len(classement) > 1 else ", seule page distincte valide")
+        motif = f"note {notes[page]}" + (
+            f", suivante {notes[classement[1]]} ({classement[1]})"
+            if len(classement) > 1
+            else ", seule page distincte valide"
+        )
     decision = Decision(page=page, motif=motif, notes=notes)
     for k, (col, v, vc) in enumerate(a_juger):
         ligne = {"table": table, "colonne": col, "brut": repr(v)}

@@ -1,5 +1,6 @@
 """openfisca_data_manager.microdata: inventory, richness, conformance and consolidation on a small survey built
 in three formats (Stata, SAS transport, CSV with a dictionary), one inside a nested archive."""
+
 import json
 import zipfile
 
@@ -14,17 +15,20 @@ from openfisca_data_manager.microdata import core as M
 @pytest.fixture
 def survey(tmp_path):
     d = pd.DataFrame({"sexe": [1, 2, 1], "age": [30, 41, 7], "region": [1, 1, 2]})
-    labels = ["Sexe de la personne", "Âge en années", "region"]                      # "region": label == name
-    pyreadstat.write_dta(d, str(tmp_path / "menage.dta"), column_labels=labels,
-                         variable_value_labels={"sexe": {1: "Homme", 2: "Femme"}})
+    labels = ["Sexe de la personne", "Âge en années", "region"]  # "region": label == name
+    pyreadstat.write_dta(
+        d, str(tmp_path / "menage.dta"), column_labels=labels, variable_value_labels={"sexe": {1: "Homme", 2: "Femme"}}
+    )
     work = tmp_path / "work"
     work.mkdir()
-    pyreadstat.write_xport(d, str(work / "MENAGE.SSP"), column_labels=labels)     # unusual extension
+    pyreadstat.write_xport(d, str(work / "MENAGE.SSP"), column_labels=labels)  # unusual extension
     d.to_csv(work / "menage.csv", index=False)
     (work / "menage_dictionary.csv").write_text(
         "row_type,sequence,name,label,type,missing_values,value,value_label,is_missing\n"
         "info,1,sexe,Sexe de la personne,numeric,,,,\ninfo,2,age,Âge en années,numeric,,,,\n"
-        "value,1,sexe,,,,1,Homme,\n", encoding="utf-8")
+        "value,1,sexe,,,,1,Homme,\n",
+        encoding="utf-8",
+    )
     with zipfile.ZipFile(work / "interne.zip", "w") as z:
         z.write(work / "MENAGE.SSP", "MENAGE.SSP")
     with zipfile.ZipFile(tmp_path / "enquete_SAS.zip", "w") as z:
@@ -35,14 +39,30 @@ def survey(tmp_path):
     for p in work.iterdir():
         p.unlink()
     work.rmdir()
-    (tmp_path / "etude.json").write_text(json.dumps({
-        "schematype": "survey", "study_desc": {"title_statement": {"idno": "XXX_2020_E_v01", "title": "Essai"}},
-        "data_files": [{"file_id": "F1", "file_name": "MENAGE", "case_count": "3", "var_count": "3"}],
-        "variables": [
-            {"file_id": "F1", "name": "sexe", "labl": "Sexe du membre", "var_catgry": [
-                {"value": "1", "labl": "Homme"}, {"value": "2", "labl": "Féminin"}, {"value": "9", "labl": "NSP"}]},
-            {"file_id": "F1", "name": "age", "labl": "Âge", "var_catgry": [{"value": "30", "labl": None}]},
-            {"file_id": "F1", "name": "region", "labl": "Région de résidence"}]}), encoding="utf-8")
+    (tmp_path / "etude.json").write_text(
+        json.dumps(
+            {
+                "schematype": "survey",
+                "study_desc": {"title_statement": {"idno": "XXX_2020_E_v01", "title": "Essai"}},
+                "data_files": [{"file_id": "F1", "file_name": "MENAGE", "case_count": "3", "var_count": "3"}],
+                "variables": [
+                    {
+                        "file_id": "F1",
+                        "name": "sexe",
+                        "labl": "Sexe du membre",
+                        "var_catgry": [
+                            {"value": "1", "labl": "Homme"},
+                            {"value": "2", "labl": "Féminin"},
+                            {"value": "9", "labl": "NSP"},
+                        ],
+                    },
+                    {"file_id": "F1", "name": "age", "labl": "Âge", "var_catgry": [{"value": "30", "labl": None}]},
+                    {"file_id": "F1", "name": "region", "labl": "Région de résidence"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
     return tmp_path
 
 
@@ -59,10 +79,17 @@ def test_richness_and_recommendation(survey):
     dic = M.find_dictionary(survey)
     batches = {x["batch"]: x for x in M.richness(M.inventory(survey), dic)}
     assert (batches["(extracted) [stata]"]["labeled"], batches["(extracted) [stata]"]["with_categories"]) == (2, 1)
-    assert (batches["enquete_SAS.zip [sas_xport]"]["labeled"], batches["enquete_SAS.zip [sas_xport]"]["with_categories"]) == (2, 0)
+    assert (
+        batches["enquete_SAS.zip [sas_xport]"]["labeled"],
+        batches["enquete_SAS.zip [sas_xport]"]["with_categories"],
+    ) == (2, 0)
     assert (batches["enquete_CSV.zip [csv]"]["labeled"], batches["enquete_CSV.zip [csv]"]["categories"]) == (2, 1)
     # a category without a label in the dictionary does not count
-    assert (batches["DICTIONARY"]["labeled"], batches["DICTIONARY"]["with_categories"], batches["DICTIONARY"]["categories"]) == (3, 1, 3)
+    assert (
+        batches["DICTIONARY"]["labeled"],
+        batches["DICTIONARY"]["with_categories"],
+        batches["DICTIONARY"]["categories"],
+    ) == (3, 1, 3)
     assert all(batches[x]["complete"] for x in batches)
     r = M.recommend(list(batches.values()))
     assert r["batch"] == "(extracted) [stata]"
@@ -74,7 +101,12 @@ def test_conformance_detects_a_different_variable_name(survey):
     dic.files["menage"]["variables"][1].name = "age_"
     (row,) = [x for x in M.compare_to_dictionary(M.inventory(survey, archives=False), dic)]
     assert (row["rows"], row["variables"], row["missing"], row["extra"], row["conformant"]) == (
-        3, 3, "age_", "age", False)
+        3,
+        3,
+        "age_",
+        "age",
+        False,
+    )
     batches = M.richness(M.inventory(survey, archives=False), dic)
     assert "NO batch is complete" in M.recommend(batches)["reason"]
 
@@ -84,16 +116,31 @@ def test_consolidation_keeps_the_source(survey):
     c = M.consolidate(files, "(extracted) [stata]", M.find_dictionary(survey))
     v = {x["name"]: x for x in c["files"]["menage"]["variables"]}
     assert (v["sexe"]["source_label"], v["region"]["source_label"], v["region"]["label"]) == (
-        "file", "dictionary", "Région de résidence")
-    assert v["sexe"]["categories"] == {"1": "Homme", "2": "Femme", "9": "NSP"}       # the file wins on "2"
-    assert (v["sexe"]["source_categories"], v["sexe"]["conflicts"], v["age"]["source_categories"]) == ("both", 1, "none")
+        "file",
+        "dictionary",
+        "Région de résidence",
+    )
+    assert v["sexe"]["categories"] == {"1": "Homme", "2": "Femme", "9": "NSP"}  # the file wins on "2"
+    assert (v["sexe"]["source_categories"], v["sexe"]["conflicts"], v["age"]["source_categories"]) == (
+        "both",
+        1,
+        "none",
+    )
     # nothing the producer publishes is lost
     assert c["study"]["study_desc"]["title_statement"]["idno"] == "XXX_2020_E_v01"
     assert c["files"]["menage"]["dictionary"]["case_count"] == "3"
-    assert v["age"]["dictionary"]["var_catgry"] == [{"value": "30", "labl": None}]   # category without a label kept
+    assert v["age"]["dictionary"]["var_catgry"] == [{"value": "30", "labl": None}]  # category without a label kept
     assert c["files"]["menage"]["missing_from_batch"] == [] and c["files_missing_from_batch"] == []
-    assert c["tally"] == {"variables": 3, "label_file": 2, "label_dictionary": 1, "no_label": 0,
-                          "categories_file": 0, "categories_dictionary": 0, "categories_both": 1, "conflicts": 1}
+    assert c["tally"] == {
+        "variables": 3,
+        "label_file": 2,
+        "label_dictionary": 1,
+        "no_label": 0,
+        "categories_file": 0,
+        "categories_dictionary": 0,
+        "categories_both": 1,
+        "conflicts": 1,
+    }
 
 
 def test_unreadable_file_reported(tmp_path):
@@ -184,7 +231,7 @@ def test_diagnose_command(tmp_path, capsys):
     code = M.main(["diagnose", str(tmp_path), "--output", str(output)])
     out = capsys.readouterr().out
     assert "s07bq03a s07Bq03a" in out and "unreadable 1" in out
-    assert code == 1   # at least one unreadable file
+    assert code == 1  # at least one unreadable file
     rows = (output / "diagnostic.csv").read_text(encoding="utf-8")
     assert "case" in rows and "unreadable" in rows
 
@@ -200,13 +247,21 @@ def test_command(survey, capsys, tmp_path):
 
 
 def test_catalog_pages():
-    access = M.read_access_page("<h2>Get Microdata <small>(Public use data files)</small></h2><p>Login to access data</p>")
+    access = M.read_access_page(
+        "<h2>Get Microdata <small>(Public use data files)</small></h2><p>Login to access data</p>"
+    )
     assert access == {"access": "Public use data files", "login_required": True}
     assert M.read_access_page("<h2>Get Microdata (Direct access)</h2>")["login_required"] is False
-    docs = M.read_documents('<a href="/catalog/82/download/15566" title="cot30A.pdf">Questionnaire</a>'
-                            '<a href="https://x.org/catalog/82/download/15566">bis</a>'
-                            '<a href="https://x.org/catalog/82/download/15567">autre</a>', "https://x.org")
-    assert [d["url"] for d in docs] == ["https://x.org/catalog/82/download/15566", "https://x.org/catalog/82/download/15567"]
+    docs = M.read_documents(
+        '<a href="/catalog/82/download/15566" title="cot30A.pdf">Questionnaire</a>'
+        '<a href="https://x.org/catalog/82/download/15566">bis</a>'
+        '<a href="https://x.org/catalog/82/download/15567">autre</a>',
+        "https://x.org",
+    )
+    assert [d["url"] for d in docs] == [
+        "https://x.org/catalog/82/download/15566",
+        "https://x.org/catalog/82/download/15567",
+    ]
     with pytest.raises(ValueError):
         M.discover("https://exemple.org/etude/82")
 
@@ -222,13 +277,13 @@ def test_prepare_collection_creates_lowercase_symlinks(tmp_path):
     survey_dir = tmp_path / "mali" / "ehcvm" / "2021"
     survey_dir.mkdir(parents=True)
     (survey_dir / "s00_me_mli2021.dta").write_bytes(b"x")
-    (survey_dir / "S01_ME_MLI2021.DTA").write_bytes(b"y")       # uppercase variant, must still be linked lowercase
+    (survey_dir / "S01_ME_MLI2021.DTA").write_bytes(b"y")  # uppercase variant, must still be linked lowercase
     doc = survey_dir / "documentation"
     doc.mkdir()
     (doc / "notes.csv").write_bytes(b"ignored")
     archives = survey_dir / "archives"
     archives.mkdir()
-    (archives / "s00_me_mli2021.dta").write_bytes(b"z")        # original archive copy, must not be picked up
+    (archives / "s00_me_mli2021.dta").write_bytes(b"z")  # original archive copy, must not be picked up
 
     result = M.prepare_collection(survey_dir)
     collection = survey_dir / "collection"

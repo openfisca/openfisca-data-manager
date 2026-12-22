@@ -6,8 +6,8 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from openfisca_data_manager.core.table import Table
 from openfisca_data_manager.core.survey import Survey
+from openfisca_data_manager.core.table import Table
 from openfisca_data_manager.processing.cleaning import clean_data_frame
 from openfisca_data_manager.processing.column_names import lowercase_columns_resolving_case_collisions
 from openfisca_data_manager.processing.harmonization import harmonize_data_frame_columns

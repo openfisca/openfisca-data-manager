@@ -38,7 +38,7 @@ def _table(tmp_path: Path, name: str) -> Table:
 )
 def test_obvious_cases(texte, page):
     d = decider({"c": [moj(texte, page), "Riz", "ABIDJAN"]})
-    assert d.page in ({page} if page == "cp1252" else {"cp850", "cp437"})   # cp437 == cp850 on French text
+    assert d.page in ({page} if page == "cp1252" else {"cp850", "cp437"})  # cp437 == cp850 on French text
     assert d.remplacements == {("c", moj(texte, page)): texte}
 
 
