@@ -1,6 +1,6 @@
 [project]
 name = "OpenFisca-Data-Manager"
-version = "7.3.0"
+version = "7.3.1"
 description = "Survey and administrative data management tools for OpenFisca"
 readme = "README.md"
 keywords = ["microsimulation", "survey", "data", "openfisca"]

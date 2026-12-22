@@ -30,6 +30,9 @@ from openfisca_data_manager.lineage.columns import Column, Lineage
 __all__ = ["StataTrace", "Untraced", "trace_do_files"]
 
 NOTE = "traced (R2)"
+FROM_DATA = "__fromdata__"  # value of a macro computed from the data (levelsof, _N, x[i], r()): unknown here
+_DATA_VALUE = re.compile(r"\b_N\b|\b[A-Za-z_]\w*\s*\[|\b[rec]\(|" + FROM_DATA)
+_MACRO_NAME = re.compile(r"((?:[A-Za-z_]\w*|`[^`']*'|\$\{\w+\}|\$\w+)+)\s*(.*)$", re.S)
 
 
 @dataclass(frozen=True)
@@ -129,6 +132,7 @@ def _strip_comments(text: str) -> list[tuple[int, str]]:
 # --- Macros ------------------------------------------------------------------------------------------------------
 
 _LOCAL = re.compile(r"`([A-Za-z_][\w]*)'")
+_STORED = re.compile(r"`([res]\(\w+\))'")  # stored results (`r(varlist)', `r(N)'): computed from the data
 _GLOBAL_BRACE = re.compile(r"\$\{([A-Za-z_][\w]*)\}")
 _GLOBAL = re.compile(r"\$([A-Za-z_][\w]*)")
 
@@ -156,9 +160,6 @@ _RESERVED = {
     "if",
     "in",
     "using",
-    "c",
-    "e",
-    "r",
     "_all",
     "byte",
     "int",
@@ -175,7 +176,10 @@ _WILDCARD = re.compile(r"[*?~]")
 def _names(expr: str) -> list[str]:
     expr = _STRING.sub(" ", expr)
     expr = re.sub(r"%\w+", " ", expr)  # formats
-    return [m for m in _NAME.findall(expr) if m not in _RESERVED and not re.fullmatch(r"str\d+", m)]
+    expr = re.sub(r"\b[rec]\(\s*\w+\s*\)", " ", expr)  # stored results r(mean), c(username), e(N)
+    return [
+        m for m in _NAME.findall(expr) if m not in _RESERVED and FROM_DATA not in m and not re.fullmatch(r"str\d+", m)
+    ]
 
 
 def _split_options(s: str) -> tuple[str, dict[str, str]]:
@@ -312,6 +316,19 @@ class _Tracer:
         self.untraced: list[Untraced] = []
         self.read: list[str] = []
         self.counter = 0
+        self.from_data: list[re.Pattern] = []  # macro names whose value is computed from the data
+
+    def mark_from_data(self, name: str, line: _Line) -> None:
+        """Record that macro ``name`` (possibly with a from-data part) holds a value computed from the data: its uses
+        are not reported as unresolved, the definition is reported once as a finding."""
+        pattern = re.compile(re.escape(name).replace(FROM_DATA, r"\w*"))
+        if any(p.pattern == pattern.pattern for p in self.from_data):
+            return  # reported at its first definition
+        self.from_data.append(pattern)
+        self.note(line, f"macro from data: {name.replace(FROM_DATA, '*')}")
+
+    def is_from_data(self, name: str) -> bool:
+        return any(p.fullmatch(name) for p in self.from_data)
 
     # -- files
     def find_do(self, path: str) -> Path | None:
@@ -342,17 +359,22 @@ class _Tracer:
         def loc(m):
             if m.group(1) in locals_:
                 return locals_[m.group(1)]
+            if self.is_from_data(m.group(1)):
+                return FROM_DATA
             missing.append("`" + m.group(1) + "'")
             return ""
 
         def glo(m):
             if m.group(1) in self.globals:
                 return self.globals[m.group(1)]
+            if self.is_from_data(m.group(1)):
+                return FROM_DATA
             missing.append("$" + m.group(1))
             return ""
 
         for _ in range(10):
             new = _GLOBAL_BRACE.sub(glo, s)  # innermost first: `name_${Year}'
+            new = _STORED.sub(FROM_DATA, new)
             new = _LOCAL.sub(loc, new)
             new = _GLOBAL.sub(glo, new)
             if new == s:
@@ -445,6 +467,9 @@ class _Tracer:
                 else:
                     self.note(line, f"foreach of {k} not traced")
                     values = []
+            if any(FROM_DATA in v for v in values):
+                self.note(line, "loop over values from data: body traced once")
+                values = [FROM_DATA]
             for v in values:
                 self.block(body, {**locals_, name: v})
                 # locals set inside the loop body persist in Stata
@@ -452,7 +477,13 @@ class _Tracer:
             return
         m = re.match(r"forv(?:a(?:l(?:u(?:e(?:s)?)?)?)?)?\s+(\w+)\s*=\s*(.*)$", head)
         if m:
-            values = _numlist(self.expand(m.group(2), locals_, line))
+            bounds = self.expand(m.group(2), locals_, line)
+            if FROM_DATA in bounds:
+                self.note(line, "loop over values from data: body traced once")
+                self.block(body, {**locals_, m.group(1): FROM_DATA})
+                self._pending_else = None
+                return
+            values = _numlist(bounds)
             if not values:
                 self.note(line, "forvalues range not understood")
             for v in values:
@@ -466,10 +497,16 @@ class _Tracer:
     # -- statements
     def statement(self, line: _Line, locals_: dict[str, str]) -> None:
         raw = _drop_prefixes(line.text)
-        m = re.match(r"(loc(?:a(?:l)?)?|gl(?:o(?:b(?:a(?:l)?)?)?)?)\s+([A-Za-z_]\w*)\s*(.*)$", raw)
-        if m:
-            kind, name, value = m.groups()
+        m = re.match(r"(loc(?:a(?:l)?)?|gl(?:o(?:b(?:a(?:l)?)?)?)?)\s+(.*)$", raw, re.S)
+        n = _MACRO_NAME.match(m.group(2)) if m else None
+        if m and n:
+            kind = m.group(1)
+            name = self.expand(n.group(1), locals_, line)
+            value = n.group(2)
             target = locals_ if kind.startswith("l") else self.globals
+            if not re.fullmatch(r"[A-Za-z_]\w*", name):
+                self.note(line, f"macro name not resolved: {name}")
+                return
             if kind.startswith("g") and name in self.declared:
                 return
             value = value.strip()
@@ -477,8 +514,15 @@ class _Tracer:
                 self.note(line, "extended macro function not traced")
                 target[name] = ""
                 return
+            if FROM_DATA in name:
+                self.mark_from_data(name, line)
+                return
             if value.startswith("="):
                 expr = self.expand(value[1:], locals_, line).strip()
+                if _DATA_VALUE.search(expr):
+                    target[name] = FROM_DATA
+                    self.mark_from_data(name, line)
+                    return
                 try:
                     target[name] = str(_number(ast.literal_eval(expr)))
                 except (ValueError, SyntaxError):
@@ -488,11 +532,12 @@ class _Tracer:
             return
         m = re.match(r"(tempfile|tempvar|tempname)\s+(.*)$", raw)
         if m:
-            for name in _words(m.group(2)):
+            for name in _words(self.expand(m.group(2), locals_, line)):
                 self.counter += 1
                 locals_[name] = f"__{m.group(1)}_{self.counter}_{name}"
             return
-        text = self.expand(raw, locals_, line)
+        missing: list[str] = []
+        text = self.expand(raw, locals_, line, report=False, missing=missing)
         by, text = _by_prefix(text)
         text = _drop_prefixes(text)
         word = re.match(r"[A-Za-z_]\w*", text)
@@ -500,6 +545,8 @@ class _Tracer:
             return
         cmd, rest = word.group(0), text[word.end() :].strip()
         handler = _command(cmd)
+        if missing and handler != "ignore":  # a display or a table with an unknown macro changes no column
+            self.note(line, "unresolved macro " + ", ".join(sorted(set(missing))))
         if handler is None:
             created = _created(rest)
             if created:
@@ -567,6 +614,9 @@ class _Tracer:
         return out
 
     def write(self, name: str, refs: frozenset[str], line: _Line, extend: bool = False) -> None:
+        if FROM_DATA in name:
+            self.note(line, "column name from data", (name.replace(FROM_DATA, "*"),))
+            return
         old = self.data.cols.get(name)
         if extend and old is not None:
             refs = refs | old.refs
@@ -620,15 +670,47 @@ class _Tracer:
             old, new = _words(m.group(1)), _words(m.group(2))
         else:
             old, new = _words(main)[:1], _words(main)[1:2]
-        if opts or len(old) != len(new) or any(_WILDCARD.search(w) for w in old + new):
+        if opts or len(old) != len(new):
             self.note(line, "rename form not traced")
             return
+        if any(_WILDCARD.search(w) for w in old + new):
+            pairs = self.rename_pattern(old, new)
+            if pairs is None:
+                self.note(line, "rename form not traced")
+                return
+            old, new = [o for o, _ in pairs], [n for _, n in pairs]
         cols = [self.col(o) for o in old]
         for o in old:
             self.data.cols.pop(o, None)
         for n, c in zip(new, cols, strict=False):
             if c is not None:
                 self.data.cols[n] = c
+
+    def rename_pattern(self, old: list[str], new: list[str]) -> list[tuple[str, str]] | None:
+        """``rename a_* b_*_x``: each ``*``/``?`` of the old name is copied, in order, into the new one. None when the
+        wildcards do not correspond (other forms of Stata's rename group)."""
+        pairs: list[tuple[str, str]] = []
+        for o, n in zip(old, new, strict=True):
+            wild_o, wild_n = re.findall(r"[*?]", o), re.findall(r"[*?]", n)
+            if wild_o != wild_n or "~" in o + n or "#" in o + n:
+                return None
+            pattern = re.compile(
+                "^" + "".join("(.*)" if c == "*" else "(.)" if c == "?" else re.escape(c) for c in o) + "$"
+            )
+            parts = re.split(r"[*?]", n)
+            for name in list(self.data.cols):
+                m = pattern.match(name)
+                if m:
+                    target = parts[0] + "".join(g + p for g, p in zip(m.groups(), parts[1:], strict=True))
+                    pairs.append((name, target))
+        return pairs
+
+    def c_levelsof(self, line, rest, by, locals_):
+        _, opts = _split_options(rest)
+        name = _option(opts, "local:3")
+        if name:
+            locals_[name.strip()] = FROM_DATA
+            self.mark_from_data(name.strip(), line)
 
     def c_drop(self, line, rest, by, locals_, keep=False):
         body, cond = _qualifiers(rest)
@@ -843,6 +925,7 @@ for names, handler in (
     (("import", "insheet"), "import"),
     (("groupfunction",), "groupfunction"),
     (("decode", "encode"), "decode"),
+    (("levelsof",), "levelsof"),
 ):
     for n in names:
         _COMMANDS[n] = handler
@@ -895,7 +978,6 @@ _IGNORED = {
     "descr",
     "describ",
     "describe",
-    "levelsof",
     "putexcel",
     "collect",
     "table",

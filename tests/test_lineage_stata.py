@@ -171,3 +171,127 @@ def test_conversion_outputs_as_untraced_segment(tmp_path):
     assert set(lineage.file("households")) == {"hhid", "income"}
     column = lineage.file("households")["income"]
     assert column.step == "wb_stata" and column.inputs == () and column.note == "not traced (R1)"
+
+
+def _trace_households(tmp_path, body, **kwargs):
+    master = _write(tmp_path)
+    (tmp_path / "do" / "prep" / "1_persons.do").write_text("")
+    (tmp_path / "do" / "prep" / "2_households.do").write_text(dedent(body))
+    return trace_do_files(
+        master, sources={"Survey_Household": "ENQ.Men"}, outputs={"households": "Households.dta"}, **kwargs
+    )
+
+
+def test_macros_from_data_are_findings_not_unresolved(tmp_path):
+    trace = _trace_households(
+        tmp_path,
+        """
+        preserve
+        import excel using "$xls", sheet(Params) first clear
+        ds
+        foreach var in `r(varlist)' {
+            global `var' = `var'[1]
+        }
+        global brackets = _N
+        forvalues i = 1 / $brackets {
+            global cutoff_`i' = cutoff[`i']
+        }
+        levelsof scheme, local(schemes)
+        restore
+        use "${raw}Survey_Household.dta", clear
+        gen benefit = $allowance * 12 if income < $cutoff_2
+        local n_`c' = r(N)
+        save "${oth}Households.dta", replace
+    """,
+        macros={"xls": "params.xlsx"},
+    )
+    reasons = [u.reason for u in trace.untraced]
+    assert not [r for r in reasons if r.startswith("unresolved")]
+    assert "macro from data: brackets" in reasons and "macro from data: schemes" in reasons
+    assert "loop over values from data: body traced once" in reasons
+    assert trace.lineage.file("households")["benefit"].inputs == ("ENQ.Men:income",)
+
+
+def test_column_named_from_data_is_reported(tmp_path):
+    trace = _trace_households(
+        tmp_path,
+        """
+        use "${raw}Survey_Household.dta", clear
+        levelsof scheme, local(schemes)
+        foreach s of local schemes {
+            gen rate_`s' = income
+        }
+        save "${oth}Households.dta", replace
+    """,
+    )
+    (u,) = [u for u in trace.untraced if u.reason == "column name from data"]
+    assert u.columns == ("rate_*",)
+    assert not [c for c in trace.lineage.file("households") if "fromdata" in c]
+
+
+def test_tempfile_and_macro_names_are_expanded(tmp_path):
+    trace = _trace_households(
+        tmp_path,
+        """
+        use "${raw}Survey_Household.dta", clear
+        gen x = income
+        tempfile part_${Year}
+        save `part_${Year}'
+        use "${raw}Survey_Household.dta", clear
+        merge 1:1 hhid using `part_${Year}', nogen keepusing(x)
+        foreach k in a {
+            local name_`k' = 3
+            gen y = income * `name_a'
+        }
+        save "${oth}Households.dta", replace
+    """,
+    )
+    assert not [u for u in trace.untraced if "unresolved" in u.reason or "merge" in u.reason]
+    assert trace.lineage.file("households")["x"].inputs == ("ENQ.Men:income",)
+
+
+def test_rename_with_wildcards(tmp_path):
+    trace = _trace_households(
+        tmp_path,
+        """
+        use "${raw}Survey_Household.dta", clear
+        gen poor_a = income
+        gen poor_b = size
+        rename poor_* poor_*_org
+        rename hh? hh?_id
+        save "${oth}Households.dta", replace
+    """,
+        source_columns={"ENQ.Men": ["hhid", "income", "size"]},
+    )
+    households = trace.lineage.file("households")
+    assert households["poor_a_org"].inputs == ("ENQ.Men:income",)
+    assert households["poor_b_org"].inputs == ("ENQ.Men:size",)
+    assert "poor_a" not in households
+    assert not [u for u in trace.untraced if "rename" in u.reason]
+
+
+def test_variables_named_like_stored_results(tmp_path):
+    trace = _trace_households(
+        tmp_path,
+        """
+        use "${raw}Survey_Household.dta", clear
+        gen y = c + e + r
+        gen z = r(mean)
+        save "${oth}Households.dta", replace
+    """,
+    )
+    households = trace.lineage.file("households")
+    assert households["y"].inputs == ("ENQ.Men:c", "ENQ.Men:e", "ENQ.Men:r")
+    assert households["z"].inputs == ()
+
+
+def test_display_with_unknown_macro_is_not_reported(tmp_path):
+    trace = _trace_households(
+        tmp_path,
+        """
+        use "${raw}Survey_Household.dta", clear
+        di `undefined_local'
+        save "${oth}Households.dta", replace
+    """,
+    )
+    assert not trace.untraced
