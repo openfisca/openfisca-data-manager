@@ -1,5 +1,12 @@
 # Changelog
 
+## 7.6.1
+
+* `microdata.checks.read_values` (and so `check_files` / `microdata check`) converts to numbers the `object` columns
+  whose non-missing values are all numbers (new helper `numeric_objects`). pyreadstat 1.2.9 reads a Stata integer
+  column holding missing values as `object`; the value checks took it for text and missed its sentinels and codes
+  outside the categories (seen on EHCVM 2021 Senegal, `s04q45`/`s04q47` with 9999).
+
 ## 7.6.0
 
 * New `openfisca_data_manager.lineage.variables` (exported by `openfisca_data_manager.lineage`): graph of the
