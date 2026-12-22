@@ -82,5 +82,12 @@ condition compares literals after macro expansion, otherwise every branch is tra
 skipped; other commands that create columns through a `gen*()` option are approximated (the new columns depend on
 the current columns the command names) and reported.
 
+Macros computed from the data (`levelsof …, local(x)`, `= _N`, `= var[i]`, stored results `r(…)`, and the names built
+from them, such as `global `var' = `var'[1]` over the columns of a parameter workbook) cannot be known without running
+Stata: the definition is reported once (`macro from data: x`), their uses are not reported as unresolved, a loop over
+such values traces its body once (`loop over values from data`), and a column whose name depends on them is reported
+(`column name from data`, with the name pattern) instead of being written. A macro name built from the data (`*`) makes
+every unknown macro of that shape count as from the data. `rename` with matching `*`/`?` wildcards is traced.
+
 Columns read from another saved file stay references to it (`persons:total`), so `build_graph` follows the chain
 file by file.

@@ -1,5 +1,16 @@
 # Changelog
 
+## 7.3.1
+
+* `trace_do_files`: macros computed from the data (`levelsof`, `= _N`, `= var[i]`, stored results `r(…)`, names built
+  from them) are reported once at their definition (`macro from data`) instead of at every use; loops over them trace
+  their body once; columns named from them are reported (`column name from data`). Macro names in `local`/`global`/
+  `tempfile` are expanded (`tempfile part_${Year}`, `local hlt_`x'_ri = …`), which restores the files saved through
+  such tempfiles. `rename` with matching wildcards (`rename poor_* poor_*_org`) is traced. Variables named `c`, `e` or
+  `r` are no longer dropped, and stored results (`r(mean)`) no longer count as columns. Unknown macros in commands
+  without effect on columns (`di`, `tab`) are not reported. On the Tunisian do-files: 340 → 298 untraced lines,
+  unresolved macros 190 → 0, 1 656 → 1 756 traced columns (subsidy files), comparison with the port unchanged.
+
 ## 7.3.0
 
 * Recovery of an existing Stata preparation (`openfisca_data_manager.lineage.stata`): `trace_do_files` reads do-files
