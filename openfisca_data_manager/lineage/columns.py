@@ -22,10 +22,14 @@ Standard library only (pandas is imported by :meth:`Lineage.compare` when called
 from __future__ import annotations
 
 import gzip
+import importlib
+import inspect
 import json
 import re
 from dataclasses import dataclass, field, fields
 from pathlib import Path
+
+from openfisca_data_manager.lineage.variables import VariableGraph, is_variable
 
 FORMAT = "openfisca-lineage"
 VERSION = 2
@@ -60,6 +64,26 @@ NATURES = {
 
 NATURES_WITH_NOTE = {"constant", "imputed", "calibrated", "constante", "imputee", "calee"}
 """Natures that must say why in their ``note`` (default and ceq-tunisie vocabularies)."""
+
+MARKDOWN_LABELS = {
+    "statuses": "Statuses",
+    "colon": ": ",
+    "header": ("column", "status", "inputs", "step", "targets", "starting script", "detail"),
+    "relative_tolerance": "relative tolerance",
+    "absolute_tolerance": "absolute tolerance",
+    "not_read": "(not read)",
+}
+"""Labels of :meth:`Lineage.to_markdown` (English)."""
+
+MARKDOWN_LABELS_FR = {
+    "statuses": "Statuts",
+    "colon": " : ",
+    "header": ("colonne", "statut", "entrées", "étape", "cibles", "script de départ", "précision"),
+    "relative_tolerance": "tolérance relative",
+    "absolute_tolerance": "tolérance absolue",
+    "not_read": "(non lue)",
+}
+"""Labels of :meth:`Lineage.to_markdown` in French (the ``LIGNAGE.md`` of the ported survey preparations)."""
 
 # Version 1 (socle.lignage) → version 2
 _STATUS_V1 = {
@@ -213,6 +237,79 @@ class Lineage:
             elif {expected} != targets:
                 problems.append(f"{column}: declared target {sorted(targets)}, mapping {expected}")
         return problems
+
+    def check_steps(self) -> list[str]:
+        """Each ``step`` (``"module:function"``) exists, and the declared inputs match its code.
+
+        If the step is a variable of a :class:`~openfisca_data_manager.lineage.VariableGraph` (function marked
+        :func:`~openfisca_data_manager.lineage.variable`), the names of its declared inputs (``prefix:name`` →
+        ``name``) are exactly the inputs of its upstream slice in the graph of its module. Otherwise each declared
+        input name appears in the source code of the step.
+        """
+        problems = []
+        graphs = {}
+        for c in self.columns:
+            module, _, name = c.step.partition(":")
+            try:
+                function = getattr(importlib.import_module(module), name)
+            except (ImportError, AttributeError):
+                problems.append(f"{c.name}: step not found {c.step}")
+                continue
+            if is_variable(function):
+                if module not in graphs:
+                    graphs[module] = VariableGraph(importlib.import_module(module))
+                expected = set(graphs[module].inputs_of(name))
+                declared = {e.split(":", 1)[1] for e in c.inputs if ":" in e}
+                if declared != expected:
+                    problems.append(
+                        f"{c.name}: declared inputs != upstream slice of {c.step} "
+                        f"(extra: {sorted(declared - expected)}, missing: {sorted(expected - declared)})"
+                    )
+                continue
+            code = inspect.getsource(function)
+            for reference in c.inputs:
+                if ":" in reference and reference.split(":", 1)[1] not in code:
+                    problems.append(f"{c.name}: {reference.split(':', 1)[1]} absent from the code of {c.step}")
+        return problems
+
+    # --- rendering ---
+
+    def to_markdown(self, title: str, labels: dict | None = None) -> str:
+        """Markdown rendering (e.g. ``LINEAGE.md``): statuses, then one table per file with the count per status.
+
+        ``labels``: :data:`MARKDOWN_LABELS` (default) or :data:`MARKDOWN_LABELS_FR`, or any dict with the same keys.
+        """
+        labels = MARKDOWN_LABELS if labels is None else labels
+        colon = labels["colon"]
+        lines = [
+            f"# {title}",
+            "",
+            f"{labels['statuses']}{colon}" + " ; ".join(f"`{k}` = {v}" for k, v in STATUSES.items()) + ".",
+            "",
+        ]
+        for file in self.files():
+            columns = self.file(file).values()
+            count = {s: sum(c.status == s for c in columns) for s in STATUSES}
+            lines += [
+                f"## {file}",
+                "",
+                ", ".join(f"{s}{colon}{n}" for s, n in count.items() if n) + ".",
+                "",
+                "| " + " | ".join(labels["header"]) + " |",
+                "|" + "---|" * len(labels["header"]),
+            ]
+            for c in columns:
+                tolerance = ""
+                if c.tolerance:
+                    kind = labels["absolute_tolerance" if c.absolute_tolerance else "relative_tolerance"]
+                    tolerance = f"{kind} {c.tolerance:g}"
+                detail = "; ".join(p for p in (tolerance, c.condition, c.note) if p)
+                lines.append(
+                    f"| `{c.name}` | {c.status} | {', '.join(c.inputs)} | `{c.step}` | "
+                    f"{', '.join(c.targets) or labels['not_read']} | {c.reference} | {detail} |"
+                )
+            lines.append("")
+        return "\n".join(lines)
 
     # --- comparison with the oracle ---
 

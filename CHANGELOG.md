@@ -1,5 +1,24 @@
 # Changelog
 
+## 7.6.0
+
+* New `openfisca_data_manager.lineage.variables` (exported by `openfisca_data_manager.lineage`): graph of the
+  variables computed by a preparation, derived from the code. Decorator `variable` (one function = one variable,
+  its parameters name the variables read, parameters with a default are constants; `is_variable`), class
+  `VariableGraph(*modules_or_functions)` (`nodes`, `inputs`, `inputs_of`, `dependents`, `order`; `compute` in
+  topological order with a cache that can impose values; `upstream`/`downstream` slices, which — unlike
+  `LineageGraph.upstream` — take several names and include them; `layers`, `edges`, `transitive_reduction`,
+  `contract_chains`, `to_mermaid`, `describe`, `explain`, `first_divergences`). Duplicates and cycles are refused at
+  construction.
+* `Lineage.check_steps()`: each `step` exists; for a step marked `variable`, the names of its declared inputs are
+  exactly the inputs of its upstream slice in the graph of its module; otherwise each declared input name appears in
+  the source code of the step. `Lineage.to_markdown(title, labels=None)`: Markdown rendering (`LINEAGE.md`), labels
+  `MARKDOWN_LABELS` (English, default) or `MARKDOWN_LABELS_FR`; an `absolute_tolerance` column is labelled absolute.
+* Ported from openfisca-ceq-afrique-ouest (`data/_graphe.py`, `data/_controles_lignage.py`, themselves from
+  `socle.lignage`), used by its survey preparations (ENV 2015 CIV, EMOP 2011 MLI). Same computations, slices,
+  Mermaid and (with `MARKDOWN_LABELS_FR`) Markdown output, checked by a parity test outside the repository; the
+  messages of `check_steps`, `describe` and `explain` are now in English. Docs: `docs/lineage.md`.
+
 ## 7.5.0
 
 * New `openfisca_data_manager.microdata.checks` and subcommand `microdata check`: model-free checks on survey
