@@ -635,7 +635,7 @@ wheels = [
 
 [[package]]
 name = "openfisca-data-manager"
-version = "7.6.0"
+version = "7.6.1"
 source = { editable = "." }
 dependencies = [
     { name = "chardet" },

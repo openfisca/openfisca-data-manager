@@ -109,6 +109,18 @@ def test_quantity_with_special_codes_is_not_categorical():
     assert list(c["check"]) == ["outside_categories"] and c.iloc[0]["column"] == "code"
 
 
+def test_integer_column_with_missing_values_is_read_as_numbers(tmp_path):
+    """pyreadstat reads a Stata integer column holding missing values as `object`: converted, its sentinel found."""
+    amount = pd.Series([None] * 30 + [1000 + 10 * i for i in range(40)] + [9999] * 30, dtype="Int32")
+    text = pd.Series(["a", "1"] * 50)
+    path = tmp_path / "f.dta"
+    pyreadstat.write_dta(pd.DataFrame({"amount": amount, "text": text}), str(path))
+    df, _ = checks.read_values(path, "stata")
+    assert pd.api.types.is_float_dtype(df["amount"]) and df["text"].dtype == object
+    found = checks.value_checks("f", df, {})
+    assert [(x["check"], x["column"]) for x in found] == [("sentinel", "amount")]
+
+
 def test_cli_check(tmp_path, capsys):
     folder = write_toy(tmp_path / "raw")
     out = tmp_path / "out"

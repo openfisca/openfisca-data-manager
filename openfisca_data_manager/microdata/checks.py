@@ -70,7 +70,27 @@ def read_values(path: Path, family: str, encoding: str = "") -> tuple[pd.DataFra
         df, meta = reader(str(path), apply_value_formats=False, **options)
     except Exception:  # noqa: BLE001 — the inventory's encoding may not be a pyreadstat name
         df, meta = reader(str(path), apply_value_formats=False)
-    return df, dict(meta.variable_value_labels or {})
+    return numeric_objects(df), dict(meta.variable_value_labels or {})
+
+
+def numeric_objects(df: pd.DataFrame) -> pd.DataFrame:
+    """Convert to numbers (in place) the `object` columns whose non-missing values are all numbers.
+
+    pyreadstat (1.2.9) reads a Stata integer column (byte/int/long) holding missing values as `object` (Python ints
+    and NaN): the value checks would take it for text and miss its sentinels and codes outside the categories.
+    """
+    for column in df.columns:
+        values = df[column]
+        if values.dtype != object:
+            continue
+        present = values.dropna()
+        if present.size and pd.api.types.infer_dtype(present, skipna=True) in (
+            "integer",
+            "floating",
+            "mixed-integer-float",
+        ):
+            df[column] = pd.to_numeric(values)
+    return df
 
 
 # --- values (E1) ---
