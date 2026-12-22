@@ -208,44 +208,91 @@ class Table:
             kwargs["delimiter"] = delimiter
         return reader(data_file, **kwargs)
 
+    @staticmethod
+    def _stata_value_labels_by_column(data_file: str) -> dict[str, dict]:
+        """Value labels of each variable: ``{column: {code: label}}``.
+
+        Stata stores value labels in named sets (``lbllist``), attached to variables by name; the set name is
+        often, but NOT always, the variable name (pyreadstat writes ``<var>0``, several variables may share a
+        set). Matching on the set name alone silently skipped such variables.
+        """
+        from pandas.io.stata import StataReader
+
+        with StataReader(data_file) as reader:
+            label_sets = reader.value_labels()
+            varlist = list(getattr(reader, "_varlist", []))
+            lbllist = list(getattr(reader, "_lbllist", []))
+        by_column = {
+            var: label_sets[lbl] for var, lbl in zip(varlist, lbllist, strict=False) if lbl and lbl in label_sets
+        }
+        for name, labels in label_sets.items():  # set named after its variable, if the private lists are absent
+            by_column.setdefault(name, labels)
+        return by_column
+
     def _apply_stata_categorical_strategy(
         self,
         data_frame: pandas.DataFrame,
         data_file: str,
         categorical_strategy: str,
     ) -> None:
-        """Apply categorical_strategy (unique_labels, codes, skip) to Stata value labels in place."""
-        from pandas.io.stata import StataReader
+        """Apply categorical_strategy (unique_labels, codes, skip) to Stata value labels in place.
 
-        stata_reader = StataReader(data_file)
-        value_labels = stata_reader.value_labels()
-        for col_name, labels in value_labels.items():
+        Observed codes WITHOUT a label are kept: as their raw code in the categories (``unique_labels``, made
+        text later by :meth:`_homogenize_categorical_categories`), or as an extra category (``codes``). They used
+        to become missing values.
+        """
+        if categorical_strategy == "skip":
+            return
+        if categorical_strategy not in ("unique_labels", "codes"):
+            log.warning("Unknown categorical_strategy %r, using 'skip'", categorical_strategy)
+            return
+        for col_name, labels in self._stata_value_labels_by_column(data_file).items():
             if col_name not in data_frame.columns:
                 continue
+            series = data_frame[col_name]
+            labelled_codes = [c for c in labels if pandas.notna(c)]
+            observed = pandas.unique(series.dropna())
+            unlabelled = sorted(c for c in observed if not any(c == code for code in labelled_codes))
+            if unlabelled:
+                log.info("Column %s: observed codes without a label %s kept", col_name, unlabelled[:10])
             if categorical_strategy == "unique_labels":
                 unique_labels = {}
                 seen_labels = {}
-                for code, label in labels.items():
-                    if pandas.isna(code):
-                        unique_labels[code] = label
-                    elif label in seen_labels:
+                for code in sorted(labelled_codes):
+                    label = labels[code]
+                    if label in seen_labels:
                         unique_labels[code] = f"{label} ({code})"
                     else:
                         unique_labels[code] = label
                         seen_labels[label] = code
-                code_to_label = {code: unique_labels[code] for code in sorted(labels.keys())}
-                data_frame[col_name] = data_frame[col_name].map(code_to_label)
+                mapped = series.map(unique_labels)
+                mapped = mapped.where(mapped.notna() | series.isna(), series)  # unlabelled codes stay as codes
                 data_frame[col_name] = pandas.Categorical(
-                    data_frame[col_name],
-                    categories=list(code_to_label.values()),
+                    mapped,
+                    categories=list(unique_labels.values()) + unlabelled,
                     ordered=False,
                 )
-            elif categorical_strategy == "codes":
-                codes = sorted([c for c in labels if pandas.notna(c)])
+            else:
+                codes = sorted(set(labelled_codes) | set(unlabelled))
                 if codes:
-                    data_frame[col_name] = pandas.Categorical(data_frame[col_name], categories=codes, ordered=False)
-            elif categorical_strategy != "skip":
-                log.warning("Unknown categorical_strategy %r, using 'skip'", categorical_strategy)
+                    data_frame[col_name] = pandas.Categorical(series, categories=codes, ordered=False)
+
+    @staticmethod
+    def _non_missing_counts(data_frame: pandas.DataFrame) -> dict[str, int]:
+        return {col: int(n) for col, n in data_frame.notna().sum().items()}
+
+    @staticmethod
+    def _check_no_values_lost(before: dict[str, int], data_frame: pandas.DataFrame, data_file: str, step: str) -> None:
+        """Guard: a reading step (value labels, category homogenization, encoding repair) may relabel values,
+        never drop them. Raise if a column has fewer non-missing values than before the step."""
+        after = Table._non_missing_counts(data_frame)
+        lost = {col: (n, after.get(col, 0)) for col, n in before.items() if after.get(col, 0) < n}
+        if lost:
+            detail = ", ".join(f"{col}: {n} -> {m}" for col, (n, m) in list(lost.items())[:10])
+            raise SurveyIOError(
+                f"{data_file}: values lost while reading ({step}); non-missing counts {detail}"
+                + (f" (+{len(lost) - 10} columns)" if len(lost) > 10 else "")
+            )
 
     @staticmethod
     def _read_stata_with_pyreadstat(
@@ -270,11 +317,16 @@ class Table:
         }
         if kwargs.get("columns") is not None:
             read_kwargs["usecols"] = list(kwargs["columns"])
+        read_kwargs["apply_value_formats"] = False  # labels applied below, under the values-lost guard
         try:
-            data_frame, _ = pyreadstat.read_dta(data_file, **read_kwargs)
+            data_frame, metadata = pyreadstat.read_dta(data_file, **read_kwargs)
         except Exception as e:
             log.warning("pyreadstat failed to read %s (%s), retrying with latin1 encoding", data_file, e)
-            data_frame, _ = pyreadstat.read_dta(data_file, encoding="latin1", **read_kwargs)
+            data_frame, metadata = pyreadstat.read_dta(data_file, encoding="latin1", **read_kwargs)
+        if apply_value_formats:
+            before = Table._non_missing_counts(data_frame)
+            data_frame = pyreadstat.set_value_labels(data_frame, metadata, formats_as_category=True)
+            Table._check_no_values_lost(before, data_frame, data_file, "pyreadstat value labels")
         return data_frame
 
     @staticmethod
@@ -322,7 +374,9 @@ class Table:
             # *.csv is not picked up by the *.parquet readers). HDF5 stores: log only.
             parquet_dir = self.survey.parquet_file_path if self.survey.store_format == "parquet" else None
             report_path = Path(parquet_dir) / f"{self.name}{REPORT_SUFFIX}" if parquet_dir else None
+            before = self._non_missing_counts(data_frame)
             data_frame = repair_c1_mojibake(data_frame, context=self.name, report_path=report_path)
+            self._check_no_values_lost(before, data_frame, data_file, "encoding repair")
         return data_frame
 
     def _read_source_raw(self, data_file: str, **kwargs: Any) -> pandas.DataFrame:
@@ -370,7 +424,9 @@ class Table:
                         data_frame = self._read_stata_with_pyreadstat(data_file, categorical_strategy, kwargs)
                     except Exception as e2:
                         raise e2 from e
+                    before = self._non_missing_counts(data_frame)
                     data_frame = self._homogenize_categorical_categories(data_frame)
+                    self._check_no_values_lost(before, data_frame, data_file, "category homogenization")
                     gc.collect()
                     return data_frame
                 except ValueError as e:
@@ -389,7 +445,9 @@ class Table:
                             data_frame = self._read_stata_with_pyreadstat(data_file, categorical_strategy, kwargs)
                         except Exception as e2:
                             raise e2 from e
+                        before = self._non_missing_counts(data_frame)
                         data_frame = self._homogenize_categorical_categories(data_frame)
+                        self._check_no_values_lost(before, data_frame, data_file, "category homogenization")
                         gc.collect()
                         return data_frame
                     log.info(
@@ -399,8 +457,12 @@ class Table:
                     )
                     kwargs_no_cat = {**kwargs, "convert_categoricals": False}
                     data_frame = reader(data_file, **kwargs_no_cat)
+                    before = self._non_missing_counts(data_frame)
                     self._apply_stata_categorical_strategy(data_frame, data_file, categorical_strategy)
+                    self._check_no_values_lost(before, data_frame, data_file, f"strategy {categorical_strategy!r}")
+                before = self._non_missing_counts(data_frame)
                 data_frame = self._homogenize_categorical_categories(data_frame)
+                self._check_no_values_lost(before, data_frame, data_file, "category homogenization")
             else:
                 data_frame = reader(data_file, **kwargs)
         except Exception as e:
