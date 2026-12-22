@@ -1,5 +1,19 @@
 # Changelog
 
+## 7.6.2
+
+* Stata, « non-unique value labels » path (raw read + `categorical_strategy`): observed codes WITHOUT a label are
+  kept (as text, e.g. `"7"`, with `unique_labels`; as an extra category with `codes`). They used to become missing
+  values, silently: on ENBCV 2015 (Tunisia) `donnees_Individus`, 1 354 values of `v070` and 9 isolated values were
+  lost; on ENBCV 2005 `budg06.v_128`, 10 values.
+* Value labels are now found through the variable -> label-set list of the file, not by assuming that the set is
+  named after the variable (pyreadstat names it `<var>0`; several variables may share a set): such variables were
+  left unlabelled on this path.
+* Guard: every reading step that relabels values (categorical strategy, pyreadstat value labels, category
+  homogenization, encoding repair) compares the non-missing counts of each column before and after and raises
+  `SurveyIOError` if a value was lost (`Table._non_missing_counts`, `Table._check_no_values_lost`). The pyreadstat
+  fallback now reads raw codes then applies the labels (`pyreadstat.set_value_labels`) under this guard.
+
 ## 7.6.1
 
 * `microdata.checks.read_values` (and so `check_files` / `microdata check`) converts to numbers the `object` columns
