@@ -23,6 +23,19 @@ work with is decided by measurement, not by habit.
    is decided by comparing decodings (`openfisca_data_manager/processing/encodage_c1.py`, the SAME module used to
    repair encoding at collection build time — not duplicated); a value no page explains is "undecidable", never
    repaired silently; per-value detail in `documentation/microdonnees/encodage_c1.csv`.
+5ter. **Check the values and the keys** (`microdata check <survey_dir> --exclude 'collection/*' --exclude
+   'documentation/*'`, module `openfisca_data_manager.microdata.checks`; reads every value, `--max-bytes` to skip
+   large files, reported): empty and constant columns, codes outside the declared categories, non-integer values in
+   a categorical variable, sentinels (an isolated 9…9 or −1/−99 peak no category documents); declared keys
+   (`--key FILE=COL,COL`) and child → parent links (`--link CHILD:PARENT:COL=PARENT_COL`): orphans (of which with a
+   missing key), parents without children, match rate, incompatible types. Without declarations: candidate keys
+   (1 to 3 integer or text columns whose name is shared with another file, up to `_` and case) and links (one
+   parent per key, the file with the most rows; a link below 50 % match is discarded). Output in
+   `documentation/microdonnees/checks.csv`. A column whose values fall mostly outside its categories is a quantity
+   with labeled special codes, not reported. Thresholds tuned on EHCVM 2021 Senegal, Côte d'Ivoire, Mali and ENBCV
+   2021 Tunisia (2026-12-22): e.g. CIV `grappe`/`menage` stored as text in `ehcvm_menage`, `s08a_me`, `s14b_me`
+   but as integers in `s00_me`; Mali `s01q03c` (birth year) 9999 for 1,569 members; Tunisia ENBCV
+   `EBNCV2021_Consumption`: 99 rows without household, all with a missing key.
 6. **Say what is missing**: variables without a label, codes without categories. When codes are labeled neither
    in the files nor in the dictionary, the questionnaire is the only reference: note it in the provenance.
 7. **Prepare the collection** (`microdata prepare-collection <survey_dir>`): creates `collection/` with lowercase

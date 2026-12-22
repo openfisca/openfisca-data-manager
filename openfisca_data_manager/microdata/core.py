@@ -38,6 +38,7 @@ script kept outside any repository) and :data:`COOKIE_FILE` for the expected fil
 from __future__ import annotations
 
 import argparse
+import collections
 import contextlib
 import csv
 import json
@@ -896,6 +897,11 @@ def main(argv=None) -> int:
             "(independent of the dictionary; run before build-collection)",
         ),
         ("consolidate", "richest metadata per variable (recommended batch + dictionary)"),
+        (
+            "check",
+            "values (outside categories, sentinels, empty/constant columns) and keys/merges "
+            "(declared with --key/--link, else candidates); reads every value",
+        ),
     ):
         p = sub.add_parser(name, help=help_)
         p.add_argument("folder", type=Path)
@@ -917,6 +923,18 @@ def main(argv=None) -> int:
             help="dictionary file name = real name, when they differ",
         )
         p.add_argument("--output", type=Path, help="folder to write the CSV detail to (nothing written without)")
+        if name == "check":
+            p.add_argument(
+                "--key", action="append", default=[], metavar="FILE=COL[,COL]", help="declared key; repeatable"
+            )
+            p.add_argument(
+                "--link",
+                action="append",
+                default=[],
+                metavar="CHILD:PARENT:COL[=PARENT_COL][,…]",
+                help="declared child -> parent link; repeatable",
+            )
+            p.add_argument("--max-bytes", type=int, help="do not read the values of larger files (reported)")
     p = sub.add_parser("discover", help="identity, access and documents of a study in a NADA catalog")
     p.add_argument("url")
     p = sub.add_parser(
@@ -1006,6 +1024,26 @@ def main(argv=None) -> int:
         _write_csv(a.output / "conformance.csv", gaps)
         _write_csv(a.output / "diagnostic.csv", diagnostics)
         _write_csv(a.output / "encodage_c1.csv", c1_detail)  # one row per C1 value, decoding by page
+    if a.command == "check":
+        from openfisca_data_manager.microdata import checks
+
+        keys = {}
+        for x in a.key:
+            file, _, cols = x.partition("=")
+            keys[file] = tuple(cols.split(","))
+        links = []
+        for x in a.link:
+            child, parent, cols = x.split(":", 2)
+            pairs = tuple((c.partition("=")[0], c.partition("=")[2] or c.partition("=")[0]) for c in cols.split(","))
+            links.append(checks.Link(child, parent, pairs))
+        findings, _, _ = checks.check_files(a.folder, files, keys, tuple(links), a.max_bytes)
+        if a.output:
+            _write_csv(a.output / "checks.csv", findings)
+        shown = [f for f in findings if f["severity"] != "info"]
+        print(_table(shown, ["severity", "check", "file", "column", "finding"]) if shown else "no error nor warning")
+        tally = collections.Counter((f["severity"], f["check"]) for f in findings)
+        print("\ntotal: " + ", ".join(f"{s} {c} {n}" for (s, c), n in sorted(tally.items())))
+        return 0
     if a.command == "inventory":
         per_batch = {}
         for f in files:
