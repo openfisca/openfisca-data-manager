@@ -21,6 +21,7 @@ from openfisca_data_manager.exceptions import SurveyIOError
 from openfisca_data_manager.io.readers import read_sas
 from openfisca_data_manager.io.writers import write_table_to_hdf5, write_table_to_parquet
 from openfisca_data_manager.processing.cleaning import clean_data_frame
+from openfisca_data_manager.processing.mojibake import REPORT_SUFFIX, repair_c1_mojibake
 
 try:
     from openfisca_data_manager.io.readers import read_spss
@@ -157,7 +158,7 @@ class Table:
         data_frame = self.read_source(data_file, **kwargs)
         try:
             if clean:
-                clean_data_frame(data_frame)
+                clean_data_frame(data_frame, context=self.name)
             self._save(data_frame=data_frame, store_format=self.survey.store_format)
             log.info(f"File {data_file} has been processed in {datetime.datetime.now() - start_table_time}")
         except Exception as e:
@@ -246,7 +247,85 @@ class Table:
             elif categorical_strategy != "skip":
                 log.warning("Unknown categorical_strategy %r, using 'skip'", categorical_strategy)
 
+    @staticmethod
+    def _read_stata_with_pyreadstat(
+        data_file: str,
+        categorical_strategy: Optional[str],
+        kwargs: dict[str, Any],
+    ) -> pandas.DataFrame:
+        """Read a Stata file with pyreadstat (fallback when pandas cannot parse the header/format).
+
+        Value labels are applied (as categoricals) unless ``convert_categoricals=False`` was requested or the
+        categorical strategy is ``codes`` / ``skip``. Retries with latin1 encoding if the default fails.
+        """
+        import pyreadstat
+
+        apply_value_formats = kwargs.get("convert_categoricals", True) and categorical_strategy not in (
+            "codes",
+            "skip",
+        )
+        read_kwargs: dict[str, Any] = {
+            "apply_value_formats": apply_value_formats,
+            "formats_as_category": True,
+        }
+        if kwargs.get("columns") is not None:
+            read_kwargs["usecols"] = list(kwargs["columns"])
+        try:
+            data_frame, _ = pyreadstat.read_dta(data_file, **read_kwargs)
+        except Exception as e:
+            log.warning("pyreadstat failed to read %s (%s), retrying with latin1 encoding", data_file, e)
+            data_frame, _ = pyreadstat.read_dta(data_file, encoding="latin1", **read_kwargs)
+        return data_frame
+
+    @staticmethod
+    def _homogenize_categorical_categories(data_frame: pandas.DataFrame) -> pandas.DataFrame:
+        """Make categorical columns with mixed-type categories writable (parquet).
+
+        When a Stata variable has value labels but some observed codes are not labelled, the reader yields a
+        categorical whose categories mix labels (str) and raw codes (int/float). pyarrow refuses to write it.
+        Non-string categories are then replaced by their code as text (``28`` -> ``"28"``, integral floats
+        without the ``.0``); values, order and missing values are preserved. Columns whose categories are
+        homogeneous (all str, or all numeric) are left unchanged.
+        """
+        for col in data_frame.columns:
+            series = data_frame[col]
+            if not isinstance(series.dtype, pandas.CategoricalDtype):
+                continue
+            categories = list(series.cat.categories)
+            n_str = sum(isinstance(c, str) for c in categories)
+            if n_str == 0 or n_str == len(categories):
+                continue
+            existing = {c for c in categories if isinstance(c, str)}
+            new_categories = []
+            for c in categories:
+                if isinstance(c, str):
+                    new_categories.append(c)
+                    continue
+                text = str(int(c)) if isinstance(c, float) and c.is_integer() else str(c)
+                if text in existing:
+                    text = f"{text} (code)"
+                existing.add(text)
+                new_categories.append(text)
+            unlabelled = [c for c in categories if not isinstance(c, str)]
+            log.info(
+                "Column %s: categories mix labels and unlabelled codes %s; codes converted to text",
+                col,
+                unlabelled[:10],
+            )
+            data_frame[col] = series.cat.rename_categories(new_categories)
+        return data_frame
+
     def read_source(self, data_file: str, **kwargs: Any) -> pandas.DataFrame:
+        data_frame = self._read_source_raw(data_file, **kwargs)
+        if self.source_format in ("stata", "spss", "sas"):
+            # Per-table encoding report next to the table's parquet file (rewritten, or removed, at each build;
+            # *.csv is not picked up by the *.parquet readers). HDF5 stores: log only.
+            parquet_dir = self.survey.parquet_file_path if self.survey.store_format == "parquet" else None
+            report_path = Path(parquet_dir) / f"{self.name}{REPORT_SUFFIX}" if parquet_dir else None
+            data_frame = repair_c1_mojibake(data_frame, context=self.name, report_path=report_path)
+        return data_frame
+
+    def _read_source_raw(self, data_file: str, **kwargs: Any) -> pandas.DataFrame:
         source_format = self.source_format
         store_file_path = (
             self.survey.hdf5_file_path if self.survey.store_format == "hdf5" else self.survey.parquet_file_path
@@ -273,9 +352,46 @@ class Table:
                     kwargs.pop("encoding")
                 try:
                     data_frame = reader(data_file, **kwargs)
+                except UnicodeDecodeError as e:
+                    # Non-UTF-8 metadata (variable/value labels): pandas.read_stata cannot decode them;
+                    # fall back to pyreadstat, which itself retries with latin1 (see
+                    # _read_stata_with_pyreadstat).
+                    try:
+                        import pyreadstat  # noqa: F401
+                    except ImportError:
+                        raise e from None
+                    log.warning(
+                        "pandas.read_stata failed to decode metadata in %s (%s); falling back to pyreadstat "
+                        "with a latin1 encoding retry",
+                        data_file,
+                        e,
+                    )
+                    try:
+                        data_frame = self._read_stata_with_pyreadstat(data_file, categorical_strategy, kwargs)
+                    except Exception as e2:
+                        raise e2 from e
+                    data_frame = self._homogenize_categorical_categories(data_frame)
+                    gc.collect()
+                    return data_frame
                 except ValueError as e:
                     if "not unique" not in str(e) and "Categorical categories must be unique" not in str(e):
-                        raise
+                        try:
+                            import pyreadstat  # noqa: F401
+                        except ImportError:
+                            raise e from None
+                        log.warning(
+                            "pandas.read_stata failed on %s (%s: %s); falling back to pyreadstat",
+                            data_file,
+                            type(e).__name__,
+                            e,
+                        )
+                        try:
+                            data_frame = self._read_stata_with_pyreadstat(data_file, categorical_strategy, kwargs)
+                        except Exception as e2:
+                            raise e2 from e
+                        data_frame = self._homogenize_categorical_categories(data_frame)
+                        gc.collect()
+                        return data_frame
                     log.info(
                         "Non-unique value labels detected in %s, using strategy %r",
                         data_file,
@@ -284,6 +400,7 @@ class Table:
                     kwargs_no_cat = {**kwargs, "convert_categoricals": False}
                     data_frame = reader(data_file, **kwargs_no_cat)
                     self._apply_stata_categorical_strategy(data_frame, data_file, categorical_strategy)
+                data_frame = self._homogenize_categorical_categories(data_frame)
             else:
                 data_frame = reader(data_file, **kwargs)
         except Exception as e:

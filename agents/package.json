@@ -1,0 +1,20 @@
+{
+  "name": "openfisca-data-manager-agents",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Paquet pi local : expose les agents génériques d'openfisca-data-manager via pi-subagents (déclaré par socle.toml [agents] sources). Voir ../docs/microdata-surveys.md.",
+  "keywords": [
+    "pi-package"
+  ],
+  "pi": {
+    "extensions": [],
+    "skills": [],
+    "prompts": [],
+    "themes": [],
+    "subagents": {
+      "agents": [
+        "."
+      ]
+    }
+  }
+}

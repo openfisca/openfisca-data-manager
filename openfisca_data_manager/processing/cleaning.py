@@ -6,10 +6,12 @@ import logging
 
 import pandas as pd
 
+from openfisca_data_manager.processing.column_names import lowercase_columns_resolving_case_collisions
+
 log = logging.getLogger(__name__)
 
 
-def clean_data_frame(data_frame: pd.DataFrame) -> None:
+def clean_data_frame(data_frame: pd.DataFrame, *, context: str = "") -> None:
     """Clean a data frame in place.
 
     The following steps are executed:
@@ -17,7 +19,7 @@ def clean_data_frame(data_frame: pd.DataFrame) -> None:
     - replace empty strings with zeros where appropriate
     - convert string columns to integers when all values are digits
     """
-    data_frame.columns = data_frame.columns.str.lower()
+    lowercase_columns_resolving_case_collisions(data_frame, context=context)
     object_column_names = list(data_frame.select_dtypes(include=["object"]).columns)
     log.info("The following variables are to be cleaned or left as strings : %s", object_column_names)
     for column_name in object_column_names:

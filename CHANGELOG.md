@@ -1,5 +1,57 @@
 # Changelog
 
+## 7.4.0
+
+* New `openfisca_data_manager.microdata` subpackage (console script `microdata`, extra `microdata`): ported
+  from `socle-microdonnees` (branch `benjello/microdonnees`), which drops the module per the decision of
+  2026-12-21 that microdata acquisition has no place in the generic socio-fiscal core. Subcommands: `discover`
+  (NADA catalog study identity/access/documents), `download` (reads an existing cookie file, never creates it),
+  `inventory`, `richness`, `verify`, `diagnose` (column-case collisions, non-UTF-8 metadata, C1 mojibake, reusing
+  the existing `processing/encodage_c1.py`, not duplicating it), `consolidate`, and the new `prepare-collection`
+  (creates `collection/` with lowercase `.dta` symlinks to the retained batch so `build-collection` does not pick
+  up documentation CSVs or uppercase `.DTA` files, and prints — without writing — the `raw_data.ini` section to
+  add). Reading the Firefox cookie store (the World Bank catalog session) is deliberately NOT in this package: it
+  lives in a standalone script, `wb-microdata-cookie`, kept outside every repository. Docs: `docs/microdata-surveys.md`.
+  Agent: `agents/collecteur-microdonnees.md` (with `agents/package.json`, `pi.subagents.agents: ["."]`, so that
+  a repository declaring `[agents] sources = ["…/openfisca-data-manager/agents"]` in its `socle.toml` loads it in pi). Verified on `~/data/mali/ehcvm/2021`
+  (read-only): `richness` and `diagnose` give results identical to `socle.microdonnees` (49 files, 1916
+  variables, 1819 labeled, 941 with categories, same single C1 diagnostic on `calorie_conversion_wa_2021.dta`).
+
+* Stata: lowercasing column names (`processing.cleaning.clean_data_frame`,
+  `processing.harmonization.harmonize_data_frame_columns`) no longer silently produces duplicate
+  column labels when two source columns only differ by case (observed on EHCVM Mali 2018,
+  `s07b_me_mli2018`: `s07bq03a` / `s07Bq03a`). If the two columns are strictly identical (values and
+  missing values), only the first (file order) is kept. Otherwise both are kept: the first gets the
+  lowercase name, the next ones get `<name>__2`, `<name>__3`, ... A `log.warning` reports the file/table,
+  the original names, the retained name(s) and the diagnostic (identical, or filled/equal row counts).
+  New shared helper: `processing.column_names.lowercase_columns_resolving_case_collisions`. No place in
+  the collection metadata currently records this renaming beyond the log and the final column list
+  (`Survey.tables[name]["variables"]`); a dedicated metadata field would need a separate change.
+* Stata/SPSS/SAS: text and categorical values carrying C1 control characters (0x80-0x9f), the signature of a
+  Windows (cp1252) or DOS (cp850/cp437) codepage wrongly decoded as latin1, are repaired after reading
+  (`processing.encodage_c1.decider`, pandas wrapper `processing.mojibake.repair_c1_mojibake`). Each such value is
+  decoded with every candidate page (cp1252, cp850, cp437, mac_roman) and the decodings are compared and scored
+  (expected French letters/typography vs symbols, case consistent with neighbouring letters, decoded word already
+  present among the clean values of the column or file). One page per file, retained only if it beats the next
+  distinct one by at least 2 points; values no page explains do not weigh in, and values implausible under the
+  retained page stay raw. Otherwise "page de code indécidable": nothing is changed. A per-table CSV report
+  (`<parquet dir>/<table>.encodage_c1.csv`: raw value, decoding and score per page, retained page, close clean
+  words) is written next to the parquet file. Examples: `'Viande de b\x9cuf'` -> `'Viande de bœuf'` (cp1252),
+  `'ADJAM\x90 EST'` -> `'ADJAMÉ EST'` (cp850), `'Mise \x85 niveau'` -> `'Mise à niveau'` (cp850, ENBCV 2005);
+  `'AUTRES  PAR\x9cNTE'` is left raw (never `'PARœNTE'`).
+* Stata: `pandas.read_stata` failing with `UnicodeDecodeError` (non-UTF-8 variable/value labels, observed
+  on Mali 2018 `s01`/`s06` and ENBCV 2015) now falls back to `pyreadstat.read_dta`, itself already
+  retrying with `encoding="latin1"` on failure (same fallback path as the existing header-`ValueError`
+  case), with a warning.
+
+* Stata: categorical columns whose categories mix value labels (str) and unlabelled codes (int/float) are made
+  writable to parquet: the unlabelled codes become their code as text (`28` -> `"28"`, a clash with an existing
+  label gets a ` (code)` suffix). Values, order and missing values are kept; homogeneous categoricals are unchanged.
+  Fixes `ArrowTypeError: Expected bytes, got a 'int' object` on EHCVM files.
+* Stata: when `pandas.read_stata` fails with a `ValueError` other than non-unique value labels (e.g. the header
+  time stamp of format-104 files), fall back to `pyreadstat.read_dta` if installed (`sas` extra), with a warning;
+  value labels are applied unless the strategy is `codes`/`skip`, latin1 is tried if the default encoding fails.
+  Without pyreadstat the original error is raised.
 ## 7.3.1
 
 * `trace_do_files`: macros computed from the data (`levelsof`, `= _N`, `= var[i]`, stored results `r(…)`, names built
