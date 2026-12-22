@@ -1,5 +1,16 @@
 # Changelog
 
+## 7.5.0
+
+* New `openfisca_data_manager.microdata.checks` and subcommand `microdata check`: model-free checks on survey
+  VALUES, complementing the metadata checks of `inventory`/`diagnose` — empty and constant columns, codes outside
+  the declared categories, non-integer values in a categorical variable, sentinels (isolated 9…9 or −1/−99 peak
+  undocumented by any category); declared keys (`--key`) and child → parent links (`--link`: orphans, of which
+  with a missing key, parents without children, match rate, incompatible types); candidate keys (1 to 3 columns)
+  and links when nothing is declared. Writes `checks.csv` with `--output`; `--max-bytes` skips large files
+  (reported). Ported from tbs-explorer (`tbs_explorer/brutes.py`, preparation plan tranche 4) after tuning on
+  EHCVM 2021 (Senegal, Côte d'Ivoire, Mali) and ENBCV 2021 (Tunisia). Docs: rule 5ter of `docs/microdata-surveys.md`.
+
 ## 7.4.0
 
 * New `openfisca_data_manager.microdata` subpackage (console script `microdata`, extra `microdata`): ported
