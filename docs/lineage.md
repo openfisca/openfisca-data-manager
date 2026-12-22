@@ -47,6 +47,37 @@ Version 2: `{"format": "openfisca-lineage", "version": 2, "statuses", "phases", 
 fields at their default omitted. `read_lineage` also reads version 1, the JSON written by `socle.lignage`
 (`{"statuts", "colonnes"}`, French keys).
 
+## Graph of the variables of a preparation
+
+A preparation step written as one function per variable (the function computes the variable that bears its name from
+the variables named by its parameters) gives its dependency graph for free:
+
+```python
+import sys
+from openfisca_data_manager.lineage import VariableGraph, variable
+
+@variable
+def wage(raw_wage, rate):           # raw_wage, rate: inputs (computed by no function)
+    return raw_wage * rate
+
+@variable
+def income(wage, pension, factor=2):  # factor: constant (default value), not a dependency
+    return wage + pension
+
+GRAPH = VariableGraph(sys.modules[__name__])
+values = GRAPH.compute(["income"], survey_table)  # cache: every intermediate variable
+GRAPH.inputs_of("income")                          # ['raw_wage', 'rate', 'pension']
+GRAPH.upstream(["income"]), GRAPH.downstream(["wage"])
+print(GRAPH.to_mermaid(["income"], contract=True))
+print(GRAPH.describe("income"))
+GRAPH.first_divergences(values, oracle_values, equal)  # where a gap to an oracle is born
+```
+
+`compute` keeps the order of operations of each function (no reordering). A `cache` passed to `compute` imposes values
+(e.g. taken from the oracle to isolate a step). `Lineage.check_steps()` checks that the inputs declared for a column
+whose `step` is a `variable` are exactly the inputs of its upstream slice (and, for any other step, that each declared
+input name appears in its code). `Lineage.to_markdown(title, labels=MARKDOWN_LABELS_FR)` renders a `LINEAGE.md`.
+
 ## Existing conversion (recovery)
 
 `Conversion(name, command, sources, outputs)` declares an existing conversion (do-files, script) without running it:
