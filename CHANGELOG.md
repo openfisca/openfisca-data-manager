@@ -1,5 +1,15 @@
 # Changelog
 
+## 7.6.3
+
+* `microdata.checks.sentinels` reports the Survey Solutions missing value `-999999999`
+  (`SURVEY_SOLUTIONS_MISSING`) whatever its count, even once and in short columns: no survey quantity takes this
+  value, and a roster member number left at it attaches an owner or a parent to nobody, silently. Negative all-9
+  codes of any length (`-9`, `-99`, …, `-999999999`) are now sentinel-shaped (the list stopped at `-99999`). A
+  column holding a single value is reported once, not as both its maximum and minimum. EHCVM 2018 Senegal: 62
+  columns with `-999999999` reported (none before), among them 4 member numbers (`s01q23`, `s01q30`,
+  `s10q15__0`, `s18q02__0`, 5 rows) that a preparation must blank; EHCVM 2021 Senegal unchanged.
+
 ## 7.6.2
 
 * Stata, « non-unique value labels » path (raw read + `categorical_strategy`): observed codes WITHOUT a label are

@@ -92,6 +92,11 @@ def test_incompatible_types():
         ([1, 2, 3] * 20 + [99] * 10, [99.0]),  # isolated peak
         ([97, 98, 99] * 20, []),  # 99 in continuity, not more frequent than its neighbour
         ([5] * 50 + [-1] * 10, [-1.0]),
+        ([5] * 50 + [-9999999] * 10, [-9999999.0]),  # negative all-9 codes of any length
+        ([1, 2, 3] * 300 + [-999999999], [-999999999.0]),  # Survey Solutions: reported even once
+        ([1, 2, -999999999], [-999999999.0]),  # ... and in a short column
+        ([-999999999] * 20, [-999999999.0]),  # an unused roster slot: once, not as both maximum and minimum
+        ([1, 2, 3] * 300 + [-99], []),  # an ordinary candidate still needs a peak
     ],
 )
 def test_sentinels(values, expected):
@@ -100,6 +105,15 @@ def test_sentinels(values, expected):
 
 def test_sentinel_documented_by_a_category():
     assert checks.sentinels(pd.Series([1, 2, 3] * 20 + [99] * 10), {99: "Not stated"}) == []
+
+
+def test_survey_solutions_missing_in_member_numbers():
+    """EHCVM 2018 Senegal: a roster member number (`s01q23`, mother's line) left at -999999999 a few times."""
+    df = pd.DataFrame({"s01q23": [1.0, 2.0, None] * 100 + [-999999999.0] * 3})
+    found = checks.value_checks("s01_me", df, {})
+    assert [(x["check"], x["column"], x["finding"]) for x in found] == [
+        ("sentinel", "s01q23", "-1e+09 probable missing-value code")
+    ]
 
 
 def test_quantity_with_special_codes_is_not_categorical():

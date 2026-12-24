@@ -27,6 +27,10 @@ SENTINEL_MIN = 10
 """Minimum occurrences of a sentinel candidate."""
 SENTINEL_SHARE = 0.001
 """Minimum share of filled values of a sentinel candidate."""
+SURVEY_SOLUTIONS_MISSING = -999_999_999
+"""Missing value written by Survey Solutions (CAPI) in numeric and roster-member columns. No survey quantity takes
+this value: it is reported whatever its count, even once (a member number left at -999999999 attaches an owner or
+a parent to nobody, silently)."""
 SENTINEL_RATIO = 5
 """Isolated peak: the neighbouring value is at most half the extreme (99 after 31), or the extreme is at least
 this many times more frequent than it."""
@@ -102,20 +106,26 @@ def _sentinel_form(v: float) -> bool:
     n = int(v)
     if n >= 9:
         return set(str(n)) == {"9"} or (set(str(n)[:-1]) == {"9"} and str(n)[-1] == "8")
-    return n in (-1, -9, -99, -999, -9999, -99999)
+    return n == -1 or (n < 0 and set(str(-n)) == {"9"})  # -1, -9, -99, …, -999999999 (Survey Solutions)
 
 
 def sentinels(s: pd.Series, categories: dict) -> list[tuple[float, int, float]]:
     """(value, occurrences, share) of sentinel-shaped extremes forming an isolated peak, outside the categories."""
     s = s.dropna()
-    if len(s) < SENTINEL_MIN or not pd.api.types.is_numeric_dtype(s) or pd.api.types.is_bool_dtype(s):
+    if s.empty or not pd.api.types.is_numeric_dtype(s) or pd.api.types.is_bool_dtype(s):
         return []
+    if len(s) < SENTINEL_MIN:
+        s_missing = int((s == SURVEY_SOLUTIONS_MISSING).sum())
+        return [(float(SURVEY_SOLUTIONS_MISSING), s_missing, s_missing / len(s))] if s_missing else []
     found = []
-    for extreme in (s.max(), s.min()):
+    for extreme in dict.fromkeys((s.max(), s.min())):  # once if the column holds a single value
         if not _sentinel_form(extreme) or extreme in categories or float(extreme) in categories:
             continue
         n = int((s == extreme).sum())
         others = s[s != extreme]
+        if extreme == SURVEY_SOLUTIONS_MISSING:
+            found.append((float(extreme), n, n / len(s)))
+            continue
         if n < SENTINEL_MIN or n / len(s) < SENTINEL_SHARE or others.empty:
             continue
         neighbour = others.max() if extreme == s.max() else others.min()
