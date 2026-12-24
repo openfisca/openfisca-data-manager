@@ -42,7 +42,8 @@ jobs:
 
   deploy:
     # Publish to PyPI on push to main through Trusted Publishing (OIDC, no token);
-    # files already on PyPI are skipped, so only a version bump publishes.
+    # a version already on PyPI is skipped (wheels are not byte-reproducible), so only
+    # a version bump publishes.
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -60,5 +61,18 @@ jobs:
       - name: Build package
         run: uv build
 
+      - name: Check whether this version is already on PyPI
+        id: pypi
+        run: |
+          version=$(uv version --short)
+          status=$(curl -s -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/${{ github.event.repository.name }}/$version/json")
+          echo "version $version: HTTP $status"
+          case "$status" in
+            200) echo "publish=false" >> "$GITHUB_OUTPUT" ;;
+            404) echo "publish=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Unexpected answer from PyPI"; exit 1 ;;
+          esac
+
       - name: Publish to PyPI
+        if: steps.pypi.outputs.publish == 'true'
         run: uv publish --trusted-publishing always --check-url https://pypi.org/simple/
