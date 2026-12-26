@@ -1,6 +1,6 @@
 [project]
 name = "OpenFisca-Data-Manager"
-version = "7.7.0"
+version = "7.8.0"
 description = "Survey and administrative data management tools for OpenFisca"
 readme = "README.md"
 keywords = ["microsimulation", "survey", "data", "openfisca"]
@@ -41,6 +41,7 @@ build-backend = "setuptools.build_meta"
 
 [project.scripts]
 build-collection = "openfisca_data_manager.scripts.build_collection:main"
+migrate-config-directory = "openfisca_data_manager.scripts.migrate_config_dir:main"
 migrate-survey-manager-config = "openfisca_data_manager.scripts.migrate_config:main"
 microdata = "openfisca_data_manager.microdata:main"
 

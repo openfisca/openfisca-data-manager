@@ -1,5 +1,18 @@
 # Changelog
 
+## 7.8.0
+
+* The user config directory is now `openfisca-data-manager`: `$OPENFISCA_DATA_MANAGER_CONFIG_DIR` if set, else
+  `$XDG_CONFIG_HOME/openfisca-data-manager` (`~/.config/openfisca-data-manager`), else the legacy
+  `openfisca-survey-manager` directory as a fallback, with a `DeprecationWarning` (also logged) that gives the
+  migration command; when both exist the new one wins and a warning, emitted once, names the legacy one. With
+  neither, the new directory is created (the legacy one used to be). Same order under `<taxipp>/.config` at the
+  CASD. New module `openfisca_data_manager.config.directory` (`resolve_config_directory`, `user_config_directory`).
+* New command `migrate-config-directory`: copies the legacy directory to the new one (`--symlink` for a symbolic
+  link instead), dry run unless `--apply`; never moves, modifies or deletes the legacy directory and never
+  overwrites an existing target; reports files that still name `openfisca-survey-manager`.
+* `migrate-survey-manager-config` defaults follow `$XDG_CONFIG_HOME` read at call time.
+
 ## 7.7.0
 
 * New `openfisca_data_manager.injection`: mechanics of the survey injectors, one (country, survey, year) triple from
