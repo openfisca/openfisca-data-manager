@@ -4,6 +4,26 @@ This guide explains how to migrate an existing OpenFisca Survey Manager configur
 
 The migration keeps the original files. It creates a new target directory and, when requested, converts collection metadata JSON files to YAML.
 
+## Renaming The Directory Only
+
+OpenFisca Data Manager looks for its configuration in this order:
+
+1. `$OPENFISCA_DATA_MANAGER_CONFIG_DIR` when set (explicit, e.g. for a shared lab server or a CI job);
+2. `$XDG_CONFIG_HOME/openfisca-data-manager` (default `~/.config/openfisca-data-manager`);
+3. `$XDG_CONFIG_HOME/openfisca-survey-manager`, the legacy name, with a `DeprecationWarning`.
+
+When both 2 and 3 exist, 2 wins and a warning names 3. To rename without changing the format:
+
+```bash
+migrate-config-directory            # dry run: shows what would be copied
+migrate-config-directory --apply    # copies the legacy directory to the new name
+migrate-config-directory --symlink --apply   # or: new name as a symbolic link to the legacy directory
+```
+
+The legacy directory is never moved, modified or deleted, and an existing target is never overwritten. Files that
+still contain absolute paths into `openfisca-survey-manager` are listed: they keep working while the legacy directory
+exists; `migrate-survey-manager-config --rewrite-paths` rewrites them.
+
 ## Legacy Inputs
 
 A typical Survey Manager configuration directory contains:

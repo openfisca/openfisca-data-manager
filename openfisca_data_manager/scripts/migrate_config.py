@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Any, Iterable
 
 import yaml
-from xdg import BaseDirectory
+
+from openfisca_data_manager.config.directory import legacy_config_directory, new_config_directory
 
 LEGACY_APP_NAME = "openfisca-survey-manager"
 DATA_MANAGER_APP_NAME = "openfisca-data-manager"
@@ -34,11 +35,11 @@ class MigrationResult:
 
 
 def default_source_directory() -> Path:
-    return Path(BaseDirectory.xdg_config_home) / LEGACY_APP_NAME
+    return legacy_config_directory()
 
 
 def default_target_directory() -> Path:
-    return Path(BaseDirectory.xdg_config_home) / DATA_MANAGER_APP_NAME
+    return new_config_directory()
 
 
 def migrate_config(
