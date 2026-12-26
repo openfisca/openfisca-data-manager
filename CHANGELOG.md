@@ -1,5 +1,16 @@
 # Changelog
 
+## 7.7.0
+
+* New `openfisca_data_manager.injection`: mechanics of the survey injectors, one (country, survey, year) triple from
+  the files of the producer to the inputs of the country model, without pivot format (`docs/injection.md`). Base
+  class `Injector` (input files, input and output schemas, `read`, `run` which raises `MissingInputError` or
+  `ContractError` and fills a record with the SHA-256 of the inputs), typed schema `ColumnSpec` / `check_frame`
+  (port of `contrat.py` of ceq-tunisie), minimal `EXPENDITURES` schema (household × item in the original
+  nomenclature), income statuses (`observed`, `derived`, `to_rebuild`), seeded synthetic sample of the input files
+  for tests without data (`write_synthetic_sample`, `schema_from_variables` from a published dictionary), and
+  registry by entry point (`openfisca_data_manager.injectors`, key `country:survey:year`). No survey code.
+
 ## 7.6.3
 
 * `microdata.checks.sentinels` reports the Survey Solutions missing value `-999999999`
