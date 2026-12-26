@@ -1,5 +1,11 @@
 # Changelog
 
+## 7.8.1
+
+* No more "both exist" warning when `openfisca-data-manager` and `openfisca-survey-manager` designate the same
+  directory (one is a symbolic link to the other, as `migrate-config-directory --symlink` creates): the legacy
+  directory is then not reported (`legacy_path` is `None`).
+
 ## 7.8.0
 
 * The user config directory is now `openfisca-data-manager`: `$OPENFISCA_DATA_MANAGER_CONFIG_DIR` if set, else

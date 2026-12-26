@@ -80,6 +80,29 @@ def test_new_wins_over_legacy_with_single_warning(env):
         warn_about(resolution)
 
 
+def test_new_symlink_to_legacy_no_warning(env):
+    legacy = _make(env, "openfisca-survey-manager")
+    new = tmp_xdg(env) / "openfisca-data-manager"
+    new.symlink_to(legacy, target_is_directory=True)
+    resolution = resolve_config_directory(environ=env)
+    assert resolution.origin == FROM_NEW
+    assert resolution.path == new
+    assert resolution.legacy_path is None
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warn_about(resolution)
+
+
+def test_legacy_symlink_to_new_no_warning(env):
+    new = _make(env, "openfisca-data-manager")
+    (tmp_xdg(env) / "openfisca-survey-manager").symlink_to(new, target_is_directory=True)
+    resolution = resolve_config_directory(environ=env)
+    assert resolution.origin == FROM_NEW and resolution.legacy_path is None
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warn_about(resolution)
+
+
 def test_only_new_no_warning(env):
     _make(env, "openfisca-data-manager")
     resolution = resolve_config_directory(environ=env)
