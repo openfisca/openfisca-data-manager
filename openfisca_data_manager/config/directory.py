@@ -9,7 +9,8 @@ Order of precedence (first match wins):
 4. ``<config home>/openfisca-data-manager`` (created on request).
 
 ``<config home>`` is ``$XDG_CONFIG_HOME`` when set and non-empty, ``~/.config`` otherwise. When both the new and
-the legacy directories exist, the new one wins and a warning (emitted once per process) mentions the legacy one.
+the legacy directories exist, the new one wins and a warning (emitted once per process) mentions the legacy one,
+unless both designate the same directory (one is a symbolic link to the other): then nothing is reported.
 """
 
 from __future__ import annotations
@@ -83,10 +84,19 @@ def resolve_config_directory(
     new = home / CONFIG_DIR_NAME
     legacy = home / LEGACY_CONFIG_DIR_NAME
     if new.is_dir():
-        return ConfigDirectory(new, FROM_NEW, legacy_path=legacy if legacy.is_dir() else None)
+        distinct_legacy = legacy.is_dir() and not _same_directory(new, legacy)
+        return ConfigDirectory(new, FROM_NEW, legacy_path=legacy if distinct_legacy else None)
     if legacy.is_dir():
         return ConfigDirectory(legacy, FROM_LEGACY)
     return ConfigDirectory(new, FROM_DEFAULT)
+
+
+def _same_directory(first: Path, second: Path) -> bool:
+    """True when both paths designate the same directory (e.g. one is a symbolic link to the other)."""
+    try:
+        return first.samefile(second)
+    except OSError:
+        return first.resolve() == second.resolve()
 
 
 def warn_about(resolution: ConfigDirectory) -> None:
